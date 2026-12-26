@@ -1,7 +1,10 @@
 # Step 3: data generation
 
-- Pipeline (cuRobo planning + domain randomization incl. camera extrinsic/intrinsic perturbation) follows SimVLA.
-- If you find this pipeline useful, please cite SimVLA ([BibTeX](../README.md#citation)).
+> If you find this pipeline useful, please cite [SimVLA](https://arxiv.org/abs/2610.11248): see [Citation](../README.md#citation).
+
+![sim demos](../docs/media/sim_demos_booth032.gif)
+
+- Pipeline (cuRobo planning + domain randomization incl. camera extrinsic/intrinsic perturbation) follows [SimVLA](https://arxiv.org/abs/2610.11248).
 - Only y=0.32 `booth032` data is valid (older data had the base misaligned with the profile).
 
 ## Data

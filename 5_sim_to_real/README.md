@@ -1,5 +1,7 @@
 # Step 5: sim-to-real
 
+![real rollout](../docs/media/real_rollout_pi05.gif)
+
 Run pi0.5 on the real YAM via [i2rt_SRL](https://github.com/jellyho/i2rt_SRL) (install per its README; not vendored).
 
 ## Setup

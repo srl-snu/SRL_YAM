@@ -2,7 +2,10 @@
 
 Isaac Sim replica of the SNU SRL YAM booth: generate demos in sim, train pi0.5 / ACT (or RL), deploy on the real robot via [i2rt_SRL](https://github.com/jellyho/i2rt_SRL).
 
-> If you find this pipeline useful, please cite SimVLA: see [Citation](#citation).
+## Demos
+| Sim demos (`booth032`, domain randomization) | System ID: real vs sim replay | Real robot (pi0.5, half speed, shown 2x) |
+|---|---|---|
+| ![sim](docs/media/sim_demos_booth032.gif) | ![sysid](docs/media/system_id_real_vs_sim.gif) | ![real](docs/media/real_rollout_pi05.gif) |
 
 ## Steps
 | Step | Folder | Entry | Output |

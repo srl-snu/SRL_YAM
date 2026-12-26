@@ -2,6 +2,8 @@
 
 Replay real joint commands in 1,024 parallel envs with different PD gains; keep gains that best track the real joints. Follows SimVLA.
 
+![system ID: real vs sim](../docs/media/system_id_real_vs_sim.gif)
+
 Optional: result is included (`out/gains_final.json` = `3_data_generation/gains_booth.json`).
 
 ## Input
