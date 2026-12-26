@@ -1,6 +1,6 @@
-# 로컬 경로 설정
+# local path settings
 paths.env
-# 생성물: 시연, 데이터셋, 체크포인트, 프레임 캐시, 평가
+# generated outputs: demos, datasets, checkpoints, frame caches, evals
 episodes*/
 **/episodes_*/
 lerobot/
@@ -23,15 +23,15 @@ logs/
 4_policy_training/pi05/assets/keep_trim.npy
 4_policy_training/pi05/assets/yam_booth1000/
 3_data_generation/yam_ultra_linear_cluster.yml
-# 실험실 내부 보정 파일 (커밋 금지)
+# lab-internal calibration files (never commit)
 nuc_config.yaml
-# 파이썬
+# python
 __pycache__/
 *.pyc
 *.bak_*
 *.tar
 .venv/
-# 대용량 생성물 (추가)
+# large generated files (extra)
 *.parquet
 *.safetensors
 *.pt
