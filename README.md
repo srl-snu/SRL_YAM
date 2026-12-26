@@ -65,7 +65,6 @@ bash run_deploy.sh left --rate 15
 - Task: chair leg on its side, 20-100 g, random pose; left or right arm.
 - Data `booth032` (`YAM_MOUNT_Y=0.32`): 1,344 scenes -> 1,280 successes -> 1,000 episodes (500 L / 500 R), 30 Hz.
 - Real robot: HF checkpoint `kyounginbaik/yam-pi05-booth-9999` (trained on older y=0.34 data) achieved the first real grasp+lift at half speed.
-- Not yet: no booth032/trimmed pi0.5 checkpoint; ACT not trained on booth032; RL env is an untested skeleton.
 
 ## Citation
 ```bibtex
