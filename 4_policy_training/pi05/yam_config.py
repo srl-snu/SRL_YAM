@@ -8,7 +8,7 @@ from openpi.policies.simvla_policy import _parse_image
 from openpi.training import config as C, optimizer as O, weight_loaders as W
 import os as _os
 # ROOT: where assets/ (norm stats) live. YAM_DATA: LeRobot dataset (default: latest y=0.32 data, booth032_1000). PI05_CKPT_DIR: checkpoints.
-ROOT=_os.environ.get("YAM_PI05_ROOT",_os.path.dirname(_os.path.abspath(__file__)))
+ROOT=_os.environ.get("YAM_PI05_ROOT",_os.path.dirname(_os.path.realpath(__file__)))
 DATA=_os.environ.get("YAM_DATA",_os.path.join(_os.environ.get("LEROBOT_ROOT","lerobot"),"yam_sim_pick_booth032_1000"))
 SI=np.r_[0:7,21:28]; MASK=T.make_bool_mask(6,-1,6,-1)
 

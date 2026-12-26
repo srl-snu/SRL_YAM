@@ -7,7 +7,7 @@ record agentview / wrist_left / wrist_right + hitl-format low-dim per env into <
 import argparse, json, math, os, time
 from isaaclab.app import AppLauncher
 p = argparse.ArgumentParser()
-p.add_argument("--manifest", default="manifest_100.json"); p.add_argument("--start", type=int, default=0)
+p.add_argument("--manifest", default="manifests/manifest_booth_smoke8.json"); p.add_argument("--start", type=int, default=0)
 p.add_argument("--num_envs", type=int, default=4); p.add_argument("--out", default="episodes_dr")
 p.add_argument("--rounds", type=int, default=1)
 p.add_argument("--robot_yml", default="yam_ultra_linear_cluster.yml"); p.add_argument("--gains", default="gains_final.json")

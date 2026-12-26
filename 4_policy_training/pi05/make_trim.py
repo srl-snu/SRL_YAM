@@ -21,7 +21,8 @@ stats={k:N.RunningStats() for k in("state","actions")}
 for b in range(len(K)//B):
     i=K[b*B:(b+1)*B]; stats["state"].update(S[i]); stats["actions"].update(chunk(i))
 r={k:v.get_statistics() for k,v in stats.items()}; N.save(pathlib.Path(Y.ROOT,"assets/yam_booth1000_trim"),r)
-o=N.load(pathlib.Path(Y.ROOT,"assets/yam_booth1000"))
-np.set_printoptions(precision=3,suppress=True,linewidth=200)
-for k in r: print(k,"q01 old",o[k].q01[:7],"\n      new",r[k].q01[:7],"\n  q99 old",o[k].q99[:7],"\n      new",r[k].q99[:7])
+if pathlib.Path(Y.ROOT,"assets/yam_booth1000/norm_stats.json").exists():   # optional comparison with the untrimmed stats (norm.py)
+    o=N.load(pathlib.Path(Y.ROOT,"assets/yam_booth1000"))
+    np.set_printoptions(precision=3,suppress=True,linewidth=200)
+    for k in r: print(k,"q01 old",o[k].q01[:7],"\n      new",r[k].q01[:7],"\n  q99 old",o[k].q99[:7],"\n      new",r[k].q99[:7])
 print("TRIM_DONE")

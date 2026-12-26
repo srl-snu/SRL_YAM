@@ -31,3 +31,15 @@ __pycache__/
 *.bak_*
 *.tar
 .venv/
+# 대용량 생성물 (추가)
+*.parquet
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.avi
+*.webm
+*.mkv
+*.swp
+*~
+.DS_Store
