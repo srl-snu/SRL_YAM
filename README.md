@@ -17,6 +17,8 @@ Replay real joint commands in 1,024 parallel envs and keep the PD gains that bes
 ### 3. Data generation — [`3_data_generation/`](3_data_generation/README.md)
 cuRobo grasp planning + domain randomization (lighting, colors, camera pose/intrinsics, mass, friction, action delay). 1,344 scenes -> 1,280 successes -> 1,000 demos (500 left / 500 right).
 
+**Dataset (public, LeRobot v3.0, 1.3 GB):** [kyounginbaik/yam-sim-pick-booth032](https://huggingface.co/datasets/kyounginbaik/yam-sim-pick-booth032)
+
 <img src="docs/media/sim_demos_booth032.gif" width="640">
 
 ### 4. Policy training + sim eval — [`4_policy_training/`](4_policy_training/README.md)
@@ -63,7 +65,7 @@ bash run_deploy.sh left --rate 15
 
 ## Status
 - Task: chair leg on its side, 20-100 g, random pose; left or right arm.
-- Data `booth032` (`YAM_MOUNT_Y=0.32`): 1,344 scenes -> 1,280 successes -> 1,000 episodes (500 L / 500 R), 30 Hz.
+- Data `booth032` (`YAM_MOUNT_Y=0.32`): 1,344 scenes -> 1,280 successes -> 1,000 episodes (500 L / 500 R), 30 Hz. [Download](https://huggingface.co/datasets/kyounginbaik/yam-sim-pick-booth032).
 - Real robot: HF checkpoint `kyounginbaik/yam-pi05-booth-9999` (trained on older y=0.34 data) achieved the first real grasp+lift at half speed.
 
 ## Citation

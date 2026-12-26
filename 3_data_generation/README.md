@@ -6,6 +6,10 @@
 
 - Pipeline (cuRobo planning + domain randomization incl. camera extrinsic/intrinsic perturbation) follows [SimVLA](https://arxiv.org/abs/2610.11248).
 - Only y=0.32 `booth032` data is valid (older data had the base misaligned with the profile).
+- Ready-made dataset (public, LeRobot v3.0): [kyounginbaik/yam-sim-pick-booth032](https://huggingface.co/datasets/kyounginbaik/yam-sim-pick-booth032)
+  ```bash
+  hf download kyounginbaik/yam-sim-pick-booth032 --repo-type dataset --local-dir yam_sim_pick_booth032_1000
+  ```
 
 ## Data
 - Chair leg on its side, 20-100 g, random pose.

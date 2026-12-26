@@ -4,6 +4,7 @@ Sim demos -> LeRobot dataset -> pi0.5 or ACT -> sim eval -> dry run -> robot. Co
 
 ## 1. Data
 - Run [step 3](../3_data_generation/README.md) as is; use only `booth032` (`YAM_MOUNT_Y=0.32`).
+- Or skip generation: download [kyounginbaik/yam-sim-pick-booth032](https://huggingface.co/datasets/kyounginbaik/yam-sim-pick-booth032) (1,000 episodes, LeRobot v3.0).
 - Keep camera extrinsic + intrinsic randomization (most important for transfer).
 - Keep command-delay randomization (0-3 frames).
 
