@@ -6,7 +6,7 @@
 #SBATCH -t 02:30:00
 #SBATCH --array=0-2
 #SBATCH -o logs/sysid_%a_%j.out
-# Original run: Yonsei cluster (A5000/3090/A6000, --qos=big_qos). Set -p for your cluster.
+# Original run: a Slurm cluster with A5000/3090/A6000 GPUs. Set -p (and --qos) for your cluster.
 # usage: export SRL_YAM=...; cd $SRL_YAM/2_system_id; mkdir -p logs out; sbatch sysid.sbatch
 # same procedure and gain prior as the gains_final.json run (K 3..3000, zeta 0.2..3; 1024 envs, 2048 candidates per task, no command delay), in the new booth
 cd $SRL_YAM/2_system_id; source env.sh

@@ -2215,7 +2215,7 @@ index a59cd1c..7d79a0a 100644
      assets_base_dir: str = "./assets"
      # Base directory for checkpoints.
 -    checkpoint_base_dir: str = "./checkpoints"
-+    checkpoint_base_dir: str = "/data4/simvla/checkpoints"
++    checkpoint_base_dir: str = "/path/to/simvla/checkpoints"
  
      # Random seed that will be used by random generators during training.
      seed: int = 42
@@ -2248,7 +2248,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_real_5_50",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, max_token_len=600, knowledge_insulation=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0,),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task5/50",
++            repo_id="/path/to/simvla/real_demo/task5/50",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2269,7 +2269,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_real_5_200",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, max_token_len=730, knowledge_insulation=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0,),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task5/200",
++            repo_id="/path/to/simvla/real_demo/task5/200",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2290,7 +2290,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_real_4_50",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, max_token_len=600, knowledge_insulation=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0,),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task4/50",
++            repo_id="/path/to/simvla/real_demo/task4/50",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2311,7 +2311,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_real_4_200",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, max_token_len=730, knowledge_insulation=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0,),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task4/200",
++            repo_id="/path/to/simvla/real_demo/task4/200",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2332,7 +2332,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_real_3_50",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task3/50",
++            repo_id="/path/to/simvla/real_demo/task3/50",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2353,7 +2353,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_real_3_200",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task3/200",
++            repo_id="/path/to/simvla/real_demo/task3/200",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2390,7 +2390,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=0.999,
 +#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
 +        num_train_steps=50_000,
 +    ),
@@ -2414,7 +2414,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=0.999,
 +#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
 +        num_train_steps=50_000,
 +    ),
@@ -2422,7 +2422,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_lora",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, paligemma_variant="gemma_2b_lora", action_expert_variant="gemma_300m_lora"),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/simvla_task1",
++            repo_id="/path/to/simvla/simvla_task1",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2442,7 +2442,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=None,
 +#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +#        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
 +        num_train_steps=35_000,
 +    ),
@@ -2451,7 +2451,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_real_task1_50",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task1/50",
++            repo_id="/path/to/simvla/real_demo/task1/50",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2467,7 +2467,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=0.999,
 +#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
 +        num_train_steps=50_000,
 +    ),
@@ -2486,7 +2486,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task1/50",
++            repo_id="/path/to/simvla/real_demo/task1/50",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2501,7 +2501,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
 +        ),
 +        num_train_steps=50_000,
 +    ),
@@ -2517,7 +2517,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task3/50",
++            repo_id="/path/to/simvla/real_demo/task3/50",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2532,7 +2532,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
 +        ),
 +        num_train_steps=50_000,
 +    ),
@@ -2548,7 +2548,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task2/50",
++            repo_id="/path/to/simvla/real_demo/task2/50",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2563,7 +2563,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
 +        ),
 +        num_train_steps=50_000,
 +    ),
@@ -2581,7 +2581,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/simvla_task1_cotrain",
++            repo_id="/path/to/simvla/simvla_task1_cotrain",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2596,7 +2596,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
 +        ),
 +        num_train_steps=50_000,
 +    ),
@@ -2614,7 +2614,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/simvla_task2_cotrain",
++            repo_id="/path/to/simvla/simvla_task2_cotrain",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2629,7 +2629,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
 +        ),
 +        num_train_steps=50_000,
 +    ),
@@ -2646,7 +2646,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/simvla_task3_cotrain",
++            repo_id="/path/to/simvla/simvla_task3_cotrain",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2661,7 +2661,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
 +        ),
 +        num_train_steps=50_000,
 +    ),
@@ -2669,7 +2669,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_real_task1_200",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task1/200",
++            repo_id="/path/to/simvla/real_demo/task1/200",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2685,7 +2685,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=0.999,
 +#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
 +        num_train_steps=50_000,
 +    ),
@@ -2693,7 +2693,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_real_task2_50",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task2/50",
++            repo_id="/path/to/simvla/real_demo/task2/50",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2709,7 +2709,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=0.999,
 +#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
 +        num_train_steps=50_000,
 +    ),
@@ -2717,7 +2717,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_real_task2_200",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/real_demo/task2/200",
++            repo_id="/path/to/simvla/real_demo/task2/200",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -2733,7 +2733,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=0.999,
 +#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
 +        num_train_steps=50_000,
 +    ),
@@ -2742,7 +2742,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_pretrain_rby1",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/rby1_dataset/pretrain_leftmove",
++            repo_id="/path/to/simvla/rby1_dataset/pretrain_leftmove",
 +            base_config=DataConfig(
 +                prompt_from_task=True,
 +                cotrain_jsonl="/data4/simvqa/simvqa_cotrain_rby1.jsonl",
@@ -2774,8 +2774,8 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_pretrain_rby1_active13",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
 +        data=LeRobotSimVLARby1ActiveArmDataConfig(
-+            repo_id="/data4/simvla/rby1_dataset/pretrain_leftmove",
-+            assets=AssetsConfig(asset_id="/data4/simvla/rby1_dataset/pretrain_leftmove_active13"),
++            repo_id="/path/to/simvla/rby1_dataset/pretrain_leftmove",
++            assets=AssetsConfig(asset_id="/path/to/simvla/rby1_dataset/pretrain_leftmove_active13"),
 +            base_config=DataConfig(
 +                prompt_from_task=True,
 +                cotrain_jsonl="/data4/simvqa/simvqa_cotrain_rby1.jsonl",
@@ -2817,8 +2817,8 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLARby1ActiveArmDataConfig(
-+            repo_id="/data4/simvla/rby1_dataset/pretrain_leftmove",
-+            assets=AssetsConfig(asset_id="/data4/simvla/rby1_dataset/pretrain_leftmove_active13"),
++            repo_id="/path/to/simvla/rby1_dataset/pretrain_leftmove",
++            assets=AssetsConfig(asset_id="/path/to/simvla/rby1_dataset/pretrain_leftmove_active13"),
 +            base_config=DataConfig(
 +                prompt_from_task=True,
 +                cotrain_ratio=0.0,
@@ -2838,7 +2838,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain_rby1_active13/pi05_simvla_pretrain_rby1_active13/15000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain_rby1_active13/pi05_simvla_pretrain_rby1_active13/15000/params"
 +        ),
 +        num_train_steps=50_000,
 +        num_workers=32,
@@ -2847,7 +2847,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_pretrain",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla_merged_all",
++            repo_id="/path/to/simvla_merged_all",
 +            base_config=DataConfig(
 +                prompt_from_task=True,
 +                cotrain_jsonl="/data4/simvqa/simvqa_cotrain.jsonl",
@@ -2869,7 +2869,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +#        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +        num_train_steps=180_000,
 +        num_workers=32,
 +    ),
@@ -2877,7 +2877,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_pretrain_50",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/simvla_pretrain_50",
++            repo_id="/path/to/simvla/simvla_pretrain_50",
 +            base_config=DataConfig(
 +                prompt_from_task=True,
 +                cotrain_jsonl="/data4/simvqa/simvqa_cotrain.jsonl",
@@ -2899,7 +2899,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +#        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +        num_train_steps=180_000,
 +        num_workers=32,
 +    ),
@@ -2910,7 +2910,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_pretrain_no_ki",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1, knowledge_insulation=False),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla_merged_all",
++            repo_id="/path/to/simvla_merged_all",
 +            base_config=DataConfig(
 +                prompt_from_task=True,
 +                cotrain_jsonl="/data4/simvqa/simvqa_cotrain.jsonl",
@@ -2952,7 +2952,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_pretrain_state_in_prompt",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=True, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla_merged_all",
++            repo_id="/path/to/simvla_merged_all",
 +            base_config=DataConfig(
 +                prompt_from_task=True,
 +                cotrain_jsonl="/data4/simvqa/simvqa_cotrain.jsonl",
@@ -2980,7 +2980,7 @@ index a59cd1c..7d79a0a 100644
 +        name="pi05_simvla_pretrain_without_fast_and_vqa",
 +        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla_merged_all",
++            repo_id="/path/to/simvla_merged_all",
 +            base_config=DataConfig(
 +                prompt_from_task=True,
 +                cotrain_ratio=0.0,
@@ -3001,7 +3001,7 @@ index a59cd1c..7d79a0a 100644
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
 +#        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-+#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/path/to/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
 +        num_train_steps=180_000,
 +        num_workers=32,
 +    ),
@@ -3022,7 +3022,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/simvla_stage2_union",
++            repo_id="/path/to/simvla/simvla_stage2_union",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -3038,7 +3038,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
 +        ),
 +        num_train_steps=50_000,
 +        num_workers=32,
@@ -3057,7 +3057,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/simvla_stage2_union",
++            repo_id="/path/to/simvla/simvla_stage2_union",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -3095,7 +3095,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/pushchair_all",
++            repo_id="/path/to/simvla/pushchair_all",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -3111,7 +3111,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
 +        ),
 +        num_train_steps=50_000,
 +        num_workers=32,
@@ -3131,7 +3131,7 @@ index a59cd1c..7d79a0a 100644
 +            cotrain_loss_weight=0.0,
 +        ),
 +        data=LeRobotSimVLADataConfig(
-+            repo_id="/data4/simvla/bowl2sink_merged",
++            repo_id="/path/to/simvla/bowl2sink_merged",
 +            base_config=DataConfig(prompt_from_task=True),
 +            use_delta_joint_actions=True,
 +        ),
@@ -3151,7 +3151,7 @@ index a59cd1c..7d79a0a 100644
 +        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
 +        ema_decay=0.999,
 +        weight_loader=weight_loaders.CheckpointWeightLoader(
-+            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++            "/path/to/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
 +        ),
 +        num_train_steps=50_000,
 +        num_workers=32,
