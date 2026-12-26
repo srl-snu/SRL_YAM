@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "World"
+{
+    def "YAM_SNU_booth" (
+        prepend references = @./YAM_SNU_current_booth.usda@
+    )
+    {
+    }
+
+    def "yam_bimanual" (
+        prepend references = @./data/Robots/YAM/yam_ultra_bimanual_booth/yam_ultra_bimanual_booth.usd@
+    )
+    {
+    }
+}
+

@@ -1,0 +1,8 @@
+{
+ "wb_gain_linear_rgb": [
+  1.0,
+  0.7162,
+  0.8395
+ ],
+ "note": "per-channel gain on linear (gamma 2.2) RGB that maps the white-light booth render to the real agentview colour cast; centre of the camera white-balance randomisation"
+}

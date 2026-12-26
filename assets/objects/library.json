@@ -1,0 +1,13 @@
+{
+ "density": 600.0,
+ "mass_rule": {
+  "density": 319.06,
+  "cap": 3.02,
+  "objects": [
+   "tr*"
+  ]
+ },
+ "collisions": 16,
+ "parts": [],
+ "sources": "isaac_yam_play_fbt + isaac_yam_play_splayf + isaac_yam_play_gen (objects without a newer version) + isaac_yam_play_extA / extB (Insert objects)"
+}

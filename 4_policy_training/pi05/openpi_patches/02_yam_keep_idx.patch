@@ -1,0 +1,17 @@
+--- a/src/openpi/training/data_loader.py
++++ b/src/openpi/training/data_loader.py
+@@ -645,6 +645,14 @@
+     if data_config.prompt_from_task:
+         dataset = TransformedDataset(dataset, [_transforms.PromptFromLeRobotTask(dataset_meta.tasks)])
+ 
++    # YAM: OPENPI_KEEP_IDX=/path/keep.npy keeps only those frame indices as samples (action chunks still read the following frames).
++    _keep = os.environ.get("OPENPI_KEEP_IDX", "")
++    if _keep:
++        import torch.utils.data as _tud
++        _k = np.load(_keep).tolist()
++        logging.info(f"OPENPI_KEEP_IDX: keeping {len(_k)} of {len(dataset)} samples")
++        dataset = _tud.Subset(dataset, _k)
++
+     return dataset
+ 
+ 

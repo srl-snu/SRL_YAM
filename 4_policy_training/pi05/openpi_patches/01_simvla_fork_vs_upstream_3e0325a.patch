@@ -1,0 +1,4412 @@
+diff --git a/packages/openpi-client/pyproject.toml b/packages/openpi-client/pyproject.toml
+index fba7b66..d38afe1 100644
+--- a/packages/openpi-client/pyproject.toml
++++ b/packages/openpi-client/pyproject.toml
+@@ -5,7 +5,7 @@ requires-python = ">=3.7"
+ dependencies = [
+     "dm-tree>=0.1.8",
+     "msgpack>=1.0.5",
+-    "numpy>=1.22.4,<2.0.0",
++    "numpy>=2.0.0,<3.0.0",
+     "pillow>=9.0.0",
+     "tree>=0.2.4",
+     "websockets>=11.0",
+diff --git a/pyproject.toml b/pyproject.toml
+index c4a06e5..404c900 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -17,9 +17,9 @@ dependencies = [
+     "imageio>=2.36.1",
+     "jax[cuda12]==0.5.3",
+     "jaxtyping==0.2.36",
+-    "lerobot",
++    "lerobot>=0.4.2",
+     "ml_collections==1.0.0",
+-    "numpy>=1.22.4,<2.0.0",
++    "numpy>=2.0.0,<3.0.0",
+     "numpydantic>=1.6.6",
+     "opencv-python>=4.10.0.84",
+     "openpi-client",
+@@ -37,6 +37,8 @@ dependencies = [
+     "transformers==4.53.2",
+     "rich>=14.0.0",
+     "polars>=1.30.0",
++    "datasets>=4.0.0",
++    "simplejpeg>=1.9.0",
+ ]
+ 
+ 
+@@ -54,18 +56,13 @@ dev = [
+     "pynvml>=12.0.0",
+ ]
+ rlds = [
+-    "dlimp",
+-    "tensorflow-cpu==2.15.0",
+     "tensorflow-datasets==4.9.9",
+ ]
+ 
+ [tool.uv]
+-override-dependencies = ["ml-dtypes==0.4.1", "tensorstore==0.1.74"]
+-
++override-dependencies = ["ml-dtypes==0.4.1", "tensorstore==0.1.74", "av==12.0.0", "cython<3"]
+ [tool.uv.sources]
+ openpi-client = { workspace = true }
+-lerobot = { git = "https://github.com/huggingface/lerobot", rev = "0cf864870cf29f4738d3ade893e6fd13fbd7cdb5" }
+-dlimp = { git = "https://github.com/kvablack/dlimp", rev = "ad72ce3a9b414db2185bc0b38461d4101a65477a" }
+ 
+ [tool.uv.workspace]
+ members = ["packages/*"]
+@@ -134,4 +131,4 @@ build-backend = "hatchling.build"
+ 
+ [tool.pytest.ini_options]
+ markers = ["manual: should be run manually."]
+-testpaths = ["src", "scripts", "packages"]
++testpaths = ["src", "scripts", "packages", "tests"]
+diff --git a/scripts/compute_norm_stats.py b/scripts/compute_norm_stats.py
+index c8aef87..30b3c22 100644
+--- a/scripts/compute_norm_stats.py
++++ b/scripts/compute_norm_stats.py
+@@ -89,7 +89,7 @@ def create_rlds_dataloader(
+ def main(config_name: str, max_frames: int | None = None):
+     config = _config.get_config(config_name)
+     data_config = config.data.create(config.assets_dirs, config.model)
+-
++    print(config.batch_size)
+     if data_config.rlds_data_dir is not None:
+         data_loader, num_batches = create_rlds_dataloader(
+             data_config, config.model.action_horizon, config.batch_size, max_frames
+@@ -101,7 +101,6 @@ def main(config_name: str, max_frames: int | None = None):
+ 
+     keys = ["state", "actions"]
+     stats = {key: normalize.RunningStats() for key in keys}
+-
+     for batch in tqdm.tqdm(data_loader, total=num_batches, desc="Computing stats"):
+         for key in keys:
+             stats[key].update(np.asarray(batch[key]))
+diff --git a/scripts/serve_policy.py b/scripts/serve_policy.py
+index 30f121a..d470f24 100644
+--- a/scripts/serve_policy.py
++++ b/scripts/serve_policy.py
+@@ -18,6 +18,7 @@ class EnvMode(enum.Enum):
+     ALOHA_SIM = "aloha_sim"
+     DROID = "droid"
+     LIBERO = "libero"
++    IsaacSIM = "isaacsim"
+ 
+ 
+ @dataclasses.dataclass
+@@ -73,6 +74,10 @@ DEFAULT_CHECKPOINT: dict[EnvMode, Checkpoint] = {
+         config="pi05_libero",
+         dir="gs://openpi-assets/checkpoints/pi05_libero",
+     ),
++    EnvMode.IsaacSIM : Checkpoint(
++        config="pi05_simvla",
++        dir="gs://openpi-assets/checkpoints/pi05_base",
++    ),
+ }
+ 
+ 
+diff --git a/scripts/train.py b/scripts/train.py
+index 5d28941..966885a 100644
+--- a/scripts/train.py
++++ b/scripts/train.py
+@@ -1,6 +1,7 @@
+ import dataclasses
+ import functools
+ import logging
++import os
+ import platform
+ from typing import Any
+ 
+@@ -10,6 +11,7 @@ from flax.training import common_utils
+ import flax.traverse_util as traverse_util
+ import jax
+ import jax.experimental
++import jax.experimental.multihost_utils
+ import jax.numpy as jnp
+ import numpy as np
+ import optax
+@@ -145,17 +147,24 @@ def train_step(
+ 
+     @at.typecheck
+     def loss_fn(
+-        model: _model.BaseModel, rng: at.KeyArrayLike, observation: _model.Observation, actions: _model.Actions
++        model: _model.BaseModel,
++        rng: at.KeyArrayLike,
++        observation: _model.Observation,
++        actions: _model.Actions,
+     ):
+-        chunked_loss = model.compute_loss(rng, observation, actions, train=True)
+-        return jnp.mean(chunked_loss)
++        chunked_loss, metrics = model.compute_loss(rng, observation, actions, train=True)
++        return jnp.mean(chunked_loss), metrics
+ 
+     train_rng = jax.random.fold_in(rng, state.step)
+     observation, actions = batch
+ 
+     # Filter out frozen params.
+     diff_state = nnx.DiffState(0, config.trainable_filter)
+-    loss, grads = nnx.value_and_grad(loss_fn, argnums=diff_state)(model, train_rng, observation, actions)
++    (loss, aux_metrics), grads = nnx.value_and_grad(
++        loss_fn,
++        argnums=diff_state,
++        has_aux=True,
++    )(model, train_rng, observation, actions)
+ 
+     params = state.params.filter(config.trainable_filter)
+     updates, new_opt_state = state.tx.update(grads, state.opt_state, params)
+@@ -187,12 +196,46 @@ def train_step(
+         "loss": loss,
+         "grad_norm": optax.global_norm(grads),
+         "param_norm": optax.global_norm(kernel_params),
++        **aux_metrics,
+     }
+     return new_state, info
+ 
+ 
++def maybe_init_distributed() -> None:
++    """Join a multi-process JAX job when the coordinator env vars are set.
++
++    This lets one training run span several single-GPU allocations on the same node
++    (e.g. two separate 1-GPU Slurm jobs, whose device cgroups hide each other's GPU
++    from a single process). Each allocation runs one process contributing its one
++    local device; together they form a single global mesh.
++
++    Must run before anything touches the JAX backend.
++    """
++    address = os.environ.get("OPENPI_COORDINATOR_ADDRESS")
++    if not address:
++        return
++    num_processes = int(os.environ["OPENPI_NUM_PROCESSES"])
++    process_id = int(os.environ["OPENPI_PROCESS_ID"])
++    jax.distributed.initialize(
++        coordinator_address=address,
++        num_processes=num_processes,
++        process_id=process_id,
++        # Explicit, because JAX's SLURM auto-detection would otherwise derive this
++        # from SLURM_LOCALID, which is 0 in every one of these separate jobs.
++        local_device_ids=[0],
++        # The processes are started by hand in separate shells, so the default 300s
++        # join window is uncomfortably tight.
++        initialization_timeout=int(os.environ.get("OPENPI_INIT_TIMEOUT", "1800")),
++    )
++    logging.info(
++        f"JAX distributed: process {jax.process_index()}/{jax.process_count()}, "
++        f"local devices {jax.local_devices()}, global device count {jax.device_count()}"
++    )
++
++
+ def main(config: _config.TrainConfig):
+     init_logging()
++    maybe_init_distributed()
+     logging.info(f"Running on: {platform.node()}")
+ 
+     if config.batch_size % jax.device_count() != 0:
+@@ -209,13 +252,41 @@ def main(config: _config.TrainConfig):
+     data_sharding = jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec(sharding.DATA_AXIS))
+     replicated_sharding = jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec())
+ 
++    overwrite = config.overwrite
++    if jax.process_count() > 1 and overwrite:
++        # rmtree must happen exactly once and finish before any process constructs the
++        # CheckpointManager. Doing it inside initialize_checkpoint_dir on every process
++        # would race (one wipes the directory the other just made).
++        if jax.process_index() == 0 and epath.Path(config.checkpoint_dir).exists():
++            epath.Path(config.checkpoint_dir).rmtree()
++            logging.info(f"Wiped checkpoint directory {config.checkpoint_dir}")
++        jax.experimental.multihost_utils.sync_global_devices("openpi_checkpoint_dir_wiped")
++        overwrite = False  # already gone; every process now just mkdirs it
++
+     checkpoint_manager, resuming = _checkpoints.initialize_checkpoint_dir(
+         config.checkpoint_dir,
+         keep_period=config.keep_period,
+-        overwrite=config.overwrite,
++        overwrite=overwrite,
+         resume=config.resume,
+     )
+-    init_wandb(config, resuming=resuming, enabled=config.wandb_enabled)
++    # One run, one writer: non-zero processes get a disabled wandb so their wandb.log
++    # calls below are no-ops and they don't clobber wandb_id.txt.
++    init_wandb(config, resuming=resuming, enabled=config.wandb_enabled and jax.process_index() == 0)
++
++    # Pre-load known-bad sample indices so workers skip them without disk I/O.
++    # The path is set as an env var so spawn workers can read it in _worker_init_fn.
++    import pathlib as _pathlib
++    _bad_indices_path = getattr(config.data, "bad_indices_path", None)
++    if _bad_indices_path is None:
++        _repo_id = getattr(config.data, "repo_id", None)
++        if _repo_id and _pathlib.Path(_repo_id).is_dir():
++            _candidate = _pathlib.Path(_repo_id) / "bad_indices.json"
++            if _candidate.exists():
++                _bad_indices_path = str(_candidate)
++    if _bad_indices_path:
++        import os as _os
++        _os.environ["OPENPI_BAD_INDICES_PATH"] = _bad_indices_path
++        _data_loader.load_bad_sample_indices(_bad_indices_path)  # also load in main process
+ 
+     data_loader = _data_loader.create_data_loader(
+         config,
+@@ -238,7 +309,9 @@ def main(config: _config.TrainConfig):
+     logging.info(f"Initialized train state:\n{training_utils.array_tree_to_info(train_state.params)}")
+ 
+     if resuming:
+-        train_state = _checkpoints.restore_state(checkpoint_manager, train_state, data_loader)
++        train_state = _checkpoints.restore_state(
++            checkpoint_manager, train_state, data_loader, sharding=train_state_sharding
++        )
+ 
+     ptrain_step = jax.jit(
+         functools.partial(train_step, config),
+@@ -253,12 +326,16 @@ def main(config: _config.TrainConfig):
+         initial=start_step,
+         total=config.num_train_steps,
+         dynamic_ncols=True,
++        disable=jax.process_index() != 0,
+     )
+ 
++    import time as _time
+     infos = []
+     for step in pbar:
++        _t0 = _time.perf_counter()
+         with sharding.set_mesh(mesh):
+             train_state, info = ptrain_step(train_rng, train_state, batch)
++        _t1 = _time.perf_counter()
+         infos.append(info)
+         if step % config.log_interval == 0:
+             stacked_infos = common_utils.stack_forest(infos)
+@@ -267,7 +344,15 @@ def main(config: _config.TrainConfig):
+             pbar.write(f"Step {step}: {info_str}")
+             wandb.log(reduced_info, step=step)
+             infos = []
++        _t2 = _time.perf_counter()
+         batch = next(data_iter)
++        _t3 = _time.perf_counter()
++        _total = _t3 - _t0
++        if _total > 5.0:
++            logging.warning(
++                f"SLOW_STEP step={step} total={_total:.2f}s  "
++                f"train_step={_t1-_t0:.2f}s  log={_t2-_t1:.2f}s  data_fetch={_t3-_t2:.2f}s"
++            )
+ 
+         if (step % config.save_interval == 0 and step > start_step) or step == config.num_train_steps - 1:
+             _checkpoints.save_state(checkpoint_manager, train_state, data_loader, step)
+diff --git a/src/openpi/eval/__init__.py b/src/openpi/eval/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/src/openpi/eval/vlm_ablation/__init__.py b/src/openpi/eval/vlm_ablation/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/src/openpi/eval/vlm_ablation/aggregate.py b/src/openpi/eval/vlm_ablation/aggregate.py
+new file mode 100644
+index 0000000..ac90869
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/aggregate.py
+@@ -0,0 +1,31 @@
++import csv, pathlib
++from collections import defaultdict
++
++GROUPS = {"Spatial": {"RS","OS","SR","SU","MV"}, "Goal": {"TS-G","TS-S","TS-GL"},
++          "Interaction": {"AU","IP","TU"}}
++
++def _read(path, scorer):
++    per_cat = defaultdict(list)
++    with pathlib.Path(path).open() as f:
++        for row in csv.DictReader(f):
++            if row["scorer"] != scorer:
++                continue
++            per_cat[row["category"]].append(row["correct"] in ("True", "true", "1"))
++    return {c: sum(v)/len(v) for c, v in per_cat.items()}
++
++def aggregate(csv_paths_by_model, scorer):
++    out = {}
++    for model, path in csv_paths_by_model.items():
++        by_cat = _read(path, scorer)
++        groups = {}
++        for g, cats in GROUPS.items():
++            vals = [by_cat[c] for c in cats if c in by_cat]
++            if vals:
++                groups[g] = sum(vals) / len(vals)
++        overall = sum(by_cat.values()) / len(by_cat) if by_cat else 0.0
++        out[model] = {"groups": groups, "overall": overall, "by_cat": by_cat}
++    return out
++
++def delta_vs_backbone(agg, backbone_key):
++    base = agg[backbone_key]["overall"]
++    return {m: v["overall"] - base for m, v in agg.items()}
+diff --git a/src/openpi/eval/vlm_ablation/benchmarks/__init__.py b/src/openpi/eval/vlm_ablation/benchmarks/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/src/openpi/eval/vlm_ablation/benchmarks/base.py b/src/openpi/eval/vlm_ablation/benchmarks/base.py
+new file mode 100644
+index 0000000..450a945
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/benchmarks/base.py
+@@ -0,0 +1,8 @@
++import numpy as np
++from openpi.eval.vlm_ablation.schema import Item
++
++def frozen_split(items: list[Item], n: int | None, seed: int) -> list[Item]:
++    if n is None or n >= len(items):
++        return list(items)
++    idx = np.random.default_rng(seed).permutation(len(items))[:n]
++    return [items[i] for i in sorted(idx)]
+diff --git a/src/openpi/eval/vlm_ablation/benchmarks/hf_loaders.py b/src/openpi/eval/vlm_ablation/benchmarks/hf_loaders.py
+new file mode 100644
+index 0000000..67ef005
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/benchmarks/hf_loaders.py
+@@ -0,0 +1,37 @@
++import numpy as np
++from openpi.eval.vlm_ablation.schema import Item
++from openpi.eval.vlm_ablation.benchmarks.base import frozen_split
++
++def _to_uint8(img) -> np.ndarray:
++    return np.asarray(img.convert("RGB") if hasattr(img, "convert") else img, dtype=np.uint8)
++
++def records_to_items(records: list[dict], seed: int, n: int | None) -> list[Item]:
++    items = [Item(qid=r["id"], images=[_to_uint8(im) for im in r["images"]],
++                  question=r["question"], options=list(r["options"]),
++                  gold_idx=int(r["gold_idx"]), category=r["category"]) for r in records]
++    return frozen_split(items, n, seed)
++
++def filter_robospatial(rows: list[dict]) -> list[dict]:
++    return [r for r in rows if r.get("answer_type") in ("mcq", "yesno")]
++
++_BLINK_SUBTASKS = {"Spatial_Relation", "Multi-view_Reasoning", "Relative_Depth"}
++
++def load_robospatial(hf_split, seed=0, n=None) -> list[Item]:
++    recs = [{"id": str(r["id"]), "images": [r["image"]], "question": r["question"],
++             "options": r["choices"], "gold_idx": int(r["answer_idx"]),
++             "category": f"RSpatial-{r.get('frame','world')}"} for r in filter_robospatial(list(hf_split))]
++    return records_to_items(recs, seed, n)
++
++def load_erqa(hf_split, seed=0, n=None) -> list[Item]:
++    recs = [{"id": str(r["id"]), "images": list(r["images"]), "question": r["question"],
++             "options": r["choices"], "gold_idx": int(r["answer_idx"]),
++             "category": r.get("question_type", "ERQA")} for r in hf_split]
++    return records_to_items(recs, seed, n)
++
++def load_blink(hf_split, seed=0, n=None) -> list[Item]:
++    recs = [{"id": str(r["idx"]), "images": [im for im in (r.get("image_1"), r.get("image_2"),
++             r.get("image_3"), r.get("image_4")) if im is not None],
++             "question": r["question"], "options": r["choices"],
++             "gold_idx": int(r["answer"]), "category": r["sub_task"]}
++            for r in hf_split if r["sub_task"] in _BLINK_SUBTASKS]
++    return records_to_items(recs, seed, n)
+diff --git a/src/openpi/eval/vlm_ablation/benchmarks/robo2vlm.py b/src/openpi/eval/vlm_ablation/benchmarks/robo2vlm.py
+new file mode 100644
+index 0000000..725852b
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/benchmarks/robo2vlm.py
+@@ -0,0 +1,30 @@
++import json, pathlib
++import numpy as np
++from PIL import Image
++from openpi.eval.vlm_ablation.schema import Item
++from openpi.eval.vlm_ablation.benchmarks.base import frozen_split
++
++def _load_image(path: str) -> np.ndarray:
++    return np.asarray(Image.open(path).convert("RGB"), dtype=np.uint8)
++
++def load_robo2vlm(jsonl_path: str | pathlib.Path, split: str, n: int | None, seed: int) -> list[Item]:
++    """Load Robo2VLM items from a JSONL file.
++
++    `split` selects which split this file represents (e.g. "test"); it is retained
++    for API stability and future frozen split-file selection. The caller currently
++    points `jsonl_path` at the desired split's file directly.
++    """
++    items = []
++    for line in pathlib.Path(jsonl_path).read_text().splitlines():
++        if not line.strip():
++            continue
++        row = json.loads(line)
++        items.append(Item(
++            qid=row["id"],
++            images=[_load_image(p) for p in row["image_paths"]],
++            question=row["question"],
++            options=list(row["choices"]),
++            gold_idx=int(row["answer_idx"]),
++            category=row["category"],
++        ))
++    return frozen_split(items, n, seed)
+diff --git a/src/openpi/eval/vlm_ablation/correlation.py b/src/openpi/eval/vlm_ablation/correlation.py
+new file mode 100644
+index 0000000..c14d9f1
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/correlation.py
+@@ -0,0 +1,7 @@
++from scipy.stats import spearmanr
++
++def spearman_points(points):
++    xs = [p[0] for p in points]
++    ys = [p[1] for p in points]
++    rho, _ = spearmanr(xs, ys)
++    return float(rho), len(points)
+diff --git a/src/openpi/eval/vlm_ablation/fewshot.py b/src/openpi/eval/vlm_ablation/fewshot.py
+new file mode 100644
+index 0000000..4ed6a89
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/fewshot.py
+@@ -0,0 +1,8 @@
++from openpi.eval.vlm_ablation.schema import Item
++
++def build_question_text(item: Item, shots: list[Item]) -> str:
++    parts = []
++    for s in shots:
++        parts.append(f"{s.question}\nAnswer: {s.options[s.gold_idx]}")
++    parts.append(item.question)
++    return "\n\n".join(parts)
+diff --git a/src/openpi/eval/vlm_ablation/metrics.py b/src/openpi/eval/vlm_ablation/metrics.py
+new file mode 100644
+index 0000000..d1ffe64
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/metrics.py
+@@ -0,0 +1,28 @@
++from collections import Counter, defaultdict
++from openpi.eval.vlm_ablation.schema import QuestionResult
++
++
++def chance_by_category(results: list[QuestionResult]) -> dict[str, float]:
++    acc = defaultdict(list)
++    for r in results:
++        acc[r.category].append(1.0 / r.k)
++    return {c: sum(v) / len(v) for c, v in acc.items()}
++
++
++def accuracy_by_category(results: list[QuestionResult]) -> dict[str, float]:
++    acc = defaultdict(list)
++    for r in results:
++        acc[r.category].append(1.0 if r.correct else 0.0)
++    return {c: sum(v) / len(v) for c, v in acc.items()}
++
++
++def pred_index_histogram(results: list[QuestionResult]) -> dict[str, dict[int, int]]:
++    hist: dict[str, Counter] = defaultdict(Counter)
++    for r in results:
++        hist[r.category][r.pred_idx] += 1
++    return {c: dict(counter) for c, counter in hist.items()}
++
++
++def shuffle_stability(acc_order1: float, acc_order2: float) -> float:
++    hi = max(acc_order1, acc_order2)
++    return 1.0 if hi == 0 else min(acc_order1, acc_order2) / hi
+diff --git a/src/openpi/eval/vlm_ablation/model_adapter.py b/src/openpi/eval/vlm_ablation/model_adapter.py
+new file mode 100644
+index 0000000..ee8d8a5
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/model_adapter.py
+@@ -0,0 +1,199 @@
++"""JAX model adapter for the VLM-ablation eval harness (Task 7).
++
++Wraps a loaded pi0/pi0.5-family (SimVLA) `flax.nnx` model and exposes a `LogprobFn`
++(see `openpi.eval.vlm_ablation.schema.LogprobFn`) that returns per-token log-probabilities
++of an answer string, conditioned on an image + question prompt.
++
++The forward pass mirrors the VQA/cotrain auxiliary-loss path used during training in
++`openpi.models.pi0.Pi0.compute_loss` / `Pi0.compute_ar_backbone_loss`:
++  - image tokens (SigLIP) + tokenized prompt form a bidirectionally-attended prefix,
++  - the answer tokens are appended and attend causally (to the prefix and to each other),
++  - a single LLM forward pass produces backbone hidden states, which are then projected
++    to vocabulary logits via the tied-embedding `decode` head.
++
++Because the SimVLA `Pi0` model is a `flax.nnx.Module`, `model.PaliGemma.llm` and
++`model.PaliGemma.img` are directly callable — no changes to `openpi.models.pi0` are needed
++or made here.
++"""
++
++import dataclasses
++import pathlib
++
++import jax
++import jax.numpy as jnp
++import numpy as np
++
++from openpi.models import model as _model
++from openpi.models.tokenizer import PaligemmaTokenizer
++from openpi.shared import image_tools
++from openpi.training import config as _config
++
++# The model always operates on 224x224 images (see `openpi.models.model.IMAGE_RESOLUTION`).
++IMAGE_SIZE = 224
++
++
++def _clean_text(text: str) -> str:
++    """Matches the cleaning performed by `ARTextTokenizer.tokenize`."""
++    return text.strip().replace("_", " ").replace("\n", " ")
++
++
++def _prep_image(image: np.ndarray, size: int = IMAGE_SIZE) -> jnp.ndarray:
++    """Resize (aspect-preserving, zero-padded) a uint8 HWC image and normalize to [-1, 1]
++    float32 — the same resize (`image_tools.resize_with_pad`) and normalization
++    (`/255.0*2.0-1.0`) used by `openpi.models.model.Observation.from_dict` /
++    `preprocess_observation` at train/inference time.
++    """
++    img = jnp.asarray(image, dtype=jnp.uint8)
++    img = image_tools.resize_with_pad(img, size, size)
++    return img.astype(jnp.float32) / 255.0 * 2.0 - 1.0
++
++
++@dataclasses.dataclass
++class Pi05Scorer:
++    """Scores per-token answer log-probabilities against a loaded pi0.5/SimVLA model.
++
++    `logprob_fn` implements the `openpi.eval.vlm_ablation.schema.LogprobFn` protocol.
++    """
++
++    model: object
++    tokenizer: PaligemmaTokenizer
++    image_size: int = IMAGE_SIZE
++    # When set, pad every sequence to `max_len` tokens (image + question + answer + trailing
++    # pad) and decode a fixed `max_ans`-token answer window, so XLA compiles ONE shape instead
++    # of recompiling per question length. None = verified variable-length path (smoke test).
++    max_len: int | None = None
++    max_ans: int = 32
++
++    def __post_init__(self) -> None:
++        self._sp = self.tokenizer._tokenizer  # sentencepiece.SentencePieceProcessor  # noqa: SLF001
++
++    def _encode(self, question: str, answer: str) -> tuple[np.ndarray, np.ndarray]:
++        # Mirror exactly how `openpi.models.tokenizer.ARTextTokenizer.tokenize` builds the
++        # cotrain (VQA) text stream at training time, so the tokens we score are the same
++        # tokens the model was trained on:
++        #   question -> encode(clean(q), add_bos=True) + encode("\n")   (bos + question + newline)
++        #   answer   -> encode(clean(a), add_eos=True)                  (answer + eos)
++        # The training-time cotrain_loss_mask covers the whole answer+eos, so we score all
++        # of those tokens (including eos).
++        question_ids = self._sp.encode(_clean_text(question), add_bos=True) + self._sp.encode("\n")
++        answer_ids = self._sp.encode(_clean_text(answer), add_eos=True)
++        if not question_ids:
++            raise ValueError(f"question tokenized to zero tokens: {question!r}")
++        if not answer_ids:
++            raise ValueError(f"answer tokenized to zero tokens: {answer!r}")
++        return np.asarray(question_ids, dtype=np.int32), np.asarray(answer_ids, dtype=np.int32)
++
++    def logprob_fn(
++        self,
++        images: list[np.ndarray],
++        question: str,
++        answer: str,
++        *,
++        blind: bool = False,
++    ) -> np.ndarray:
++        """Returns log p(answer_token_i | image, question, answer_tokens[:i]) for each
++        answer token, shape `[n_answer_tokens]`. `blind=True` zeroes the image input,
++        used to compute the PMI baseline in `openpi.eval.vlm_ablation.scoring.score_item`.
++        """
++        if not blind and len(images) > 1:
++            raise NotImplementedError(
++                "Multi-image VQA is not supported by the adapter yet; "
++                f"got {len(images)} images. Single-image benchmarks (e.g. Robo2VLM) only."
++            )
++
++        question_ids, answer_ids = self._encode(question, answer)
++
++        image = np.zeros((self.image_size, self.image_size, 3), dtype=np.uint8) if blind else np.asarray(images[0])
++        image = _prep_image(image, self.image_size)[None]  # [1, H, W, 3]
++
++        image_tokens, _ = self.model.PaliGemma.img(image, train=False)  # [1, N_img, D]
++        n_img = image_tokens.shape[1]  # image prefix length (Lp)
++        n_q = int(question_ids.shape[0])
++        n_a = int(answer_ids.shape[0])
++        n_qa = n_q + n_a  # causal QA block length (Lc)
++
++        # Sequence: [image_prefix | question | answer]. This mirrors compute_loss's cotrain
++        # block, where the whole VQA text (question + answer) is a single CAUSAL block that
++        # attends fully to the (bidirectional) image prefix — the question is part of the
++        # causal block, NOT bidirectional. See pi0.py compute_loss (lines ~331-360).
++        # The hidden at index (n_img + n_q - 1) predicts answer token 0; index
++        # (n_img + n_q + k - 1) predicts answer token k.
++        start = n_img + n_q - 1
++
++        if self.max_len is None:
++            # --- verified variable-length path (recompiles per shape; used by the smoke test) ---
++            question_emb = self.model.PaliGemma.llm(jnp.asarray(question_ids)[None], method="embed")  # [1, N_q, D]
++            answer_emb = self.model.PaliGemma.llm(jnp.asarray(answer_ids)[None], method="embed")  # [1, N_a, D]
++            n_total = n_img + n_qa
++            backbone_tokens = jnp.concatenate([image_tokens, question_emb, answer_emb], axis=1)  # [1, n_total, D]
++            pat = np.zeros((n_total, n_total), dtype=bool)
++            pat[:n_img, :n_img] = True  # image bidirectional
++            pat[n_img:n_total, :n_img] = True  # QA -> image full
++            pat[n_img:n_total, n_img:n_total] = np.tril(np.ones((n_qa, n_qa), bool))  # QA causal
++            attn_mask = jnp.array(pat)[None]
++            positions = jnp.concatenate([jnp.arange(n_img), n_img + jnp.arange(n_qa)])[None]
++            (backbone_out, _), _ = self.model.PaliGemma.llm([backbone_tokens, None], mask=attn_mask, positions=positions)
++            answer_hidden = backbone_out[:, start : start + n_a].astype(jnp.float32)  # [1, N_a, D]
++            logits = self.model.PaliGemma.llm(answer_hidden, method="decode")  # [1, N_a, V]
++            logp = jax.nn.log_softmax(logits[0], axis=-1)  # [N_a, V]
++            token_logp = logp[jnp.arange(n_a), jnp.asarray(answer_ids)]  # [N_a]
++            return np.asarray(token_logp)
++
++        # --- fixed-shape padded path (one XLA compile -> fast at scale) ---
++        # Pad the [question|answer] token stream to a fixed length at the END (after the
++        # answer), so question and answer stay contiguous (next-token alignment intact) and
++        # every forward has an identical shape. Pad tokens are masked out of attention and
++        # never read, so scores are identical to the variable-length path (equivalence-tested).
++        qa_max = self.max_len - n_img
++        if n_qa > qa_max or n_a > self.max_ans:
++            raise ValueError(
++                f"sequence exceeds pad budget: n_qa={n_qa} (max {qa_max}), n_a={n_a} (max {self.max_ans}); "
++                f"raise max_len/max_ans"
++            )
++        qa_ids = np.zeros(qa_max, dtype=np.int32)
++        qa_ids[:n_q] = question_ids
++        qa_ids[n_q:n_qa] = answer_ids
++        qa_emb = self.model.PaliGemma.llm(jnp.asarray(qa_ids)[None], method="embed")  # [1, qa_max, D]
++        backbone_tokens = jnp.concatenate([image_tokens, qa_emb], axis=1)  # [1, n_img+qa_max, D] (fixed shape)
++        lmax = n_img + qa_max
++        pat = np.zeros((lmax, lmax), dtype=bool)
++        pat[:n_img, :n_img] = True  # image bidirectional
++        pat[n_img : n_img + n_qa, :n_img] = True  # real QA -> image full
++        pat[n_img : n_img + n_qa, n_img : n_img + n_qa] = np.tril(np.ones((n_qa, n_qa), bool))  # real QA causal
++        padrows = np.arange(n_img + n_qa, lmax)
++        pat[padrows, padrows] = True  # pad tokens attend only to themselves (nan-safe; never read)
++        attn_mask = jnp.array(pat)[None]  # [1, lmax, lmax] (fixed shape)
++        pos = np.zeros(lmax, dtype=np.int32)
++        pos[:n_img] = np.arange(n_img)
++        pos[n_img : n_img + n_qa] = n_img + np.arange(n_qa)
++        positions = jnp.asarray(pos)[None]  # [1, lmax] (fixed)
++        (backbone_out, _), _ = self.model.PaliGemma.llm([backbone_tokens, None], mask=attn_mask, positions=positions)
++        answer_hidden = jax.lax.dynamic_slice_in_dim(
++            backbone_out, jnp.asarray(start, jnp.int32), self.max_ans, axis=1
++        ).astype(jnp.float32)  # [1, max_ans, D] (fixed shape; dynamic start avoids per-offset recompile)
++        logits = self.model.PaliGemma.llm(answer_hidden, method="decode")  # [1, max_ans, V] (fixed)
++        logp = np.asarray(jax.nn.log_softmax(logits[0], axis=-1))  # [max_ans, V]
++        return logp[np.arange(n_a), answer_ids]  # [n_a]
++
++
++def load_pi05(
++    checkpoint_dir: pathlib.Path | str,
++    train_config_name: str = "pi05_simvla_pretrain",
++    *,
++    max_len: int | None = None,
++    max_ans: int = 32,
++) -> Pi05Scorer:
++    """Loads a pi0.5/SimVLA checkpoint and wraps it as a `Pi05Scorer`.
++
++    `checkpoint_dir` should be the step directory produced by openpi training
++    (e.g. `.../pi05_simvla_pretrain/50000`), containing a `params` subdirectory readable
++    by `openpi.models.model.restore_params`.
++
++    Set `max_len` (e.g. 384) to enable the fixed-shape padded forward, which compiles once
++    and runs ~1-2 orders of magnitude faster over a full benchmark; leave None for the
++    verified variable-length path.
++    """
++    train_config = _config.get_config(train_config_name)
++    params = _model.restore_params(f"{checkpoint_dir}/params", dtype=jnp.bfloat16)
++    model = train_config.model.load(params)
++    return Pi05Scorer(model=model, tokenizer=PaligemmaTokenizer(), max_len=max_len, max_ans=max_ans)
+diff --git a/src/openpi/eval/vlm_ablation/runner.py b/src/openpi/eval/vlm_ablation/runner.py
+new file mode 100644
+index 0000000..51de9f0
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/runner.py
+@@ -0,0 +1,50 @@
++import argparse, csv, dataclasses, pathlib
++import numpy as np
++from openpi.eval.vlm_ablation.schema import Item, QuestionResult
++from openpi.eval.vlm_ablation.scoring import score_item, predict
++
++def _shuffle(item: Item, seed: int) -> Item:
++    perm = np.random.default_rng(seed).permutation(item.k)
++    opts = [item.options[i] for i in perm]
++    gold = int(np.where(perm == item.gold_idx)[0][0])
++    return dataclasses.replace(item, options=opts, gold_idx=gold)
++
++def run_eval(items, logprob_fn, scorers, shuffle_seeds) -> list[QuestionResult]:
++    results = []
++    for seed in shuffle_seeds:
++        for item in items:
++            it = _shuffle(item, seed) if seed is not None else item
++            scored = score_item(it, logprob_fn)
++            for scorer in scorers:
++                results.append(predict(it, scored, scorer))
++    return results
++
++def write_results_csv(results, path):
++    path = pathlib.Path(path)
++    with path.open("w", newline="") as f:
++        w = csv.DictWriter(f, fieldnames=[fld.name for fld in dataclasses.fields(QuestionResult)])
++        w.writeheader()
++        for r in results:
++            w.writerow(dataclasses.asdict(r))
++
++def main():  # pragma: no cover - CLI wiring exercised in Task 8 integration run
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--model", required=True); ap.add_argument("--benchmark", required=True)
++    ap.add_argument("--data-path"); ap.add_argument("--ckpt")
++    ap.add_argument("--train-config", default="pi05_simvla_pretrain")
++    ap.add_argument("--n", type=int); ap.add_argument("--seed", type=int, default=0)
++    ap.add_argument("--blind", action="store_true")
++    ap.add_argument("--shuffle", action="store_true")
++    ap.add_argument("--out", required=True)
++    args = ap.parse_args()
++    from openpi.eval.vlm_ablation.model_adapter import load_pi05
++    from openpi.eval.vlm_ablation.benchmarks.robo2vlm import load_robo2vlm
++    items = load_robo2vlm(args.data_path, split="test", n=args.n, seed=args.seed)  # extend per benchmark
++    scorer = load_pi05(args.ckpt, args.train_config)
++    lp = (lambda *a, **k: scorer.logprob_fn(*a, **{**k, "blind": True})) if args.blind else scorer.logprob_fn
++    seeds = [0, 1] if args.shuffle else [None]
++    results = run_eval(items, lp, scorers=["raw", "lnorm", "pmi"], shuffle_seeds=seeds)
++    write_results_csv(results, args.out)
++
++if __name__ == "__main__":  # pragma: no cover
++    main()
+diff --git a/src/openpi/eval/vlm_ablation/schema.py b/src/openpi/eval/vlm_ablation/schema.py
+new file mode 100644
+index 0000000..a02d77d
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/schema.py
+@@ -0,0 +1,37 @@
++import dataclasses
++from typing import Protocol
++import numpy as np
++
++@dataclasses.dataclass(frozen=True)
++class Item:
++    qid: str
++    images: list[np.ndarray]      # list of HWC uint8 arrays (>=1 for multi-image)
++    question: str
++    options: list[str]            # free-form answer strings
++    gold_idx: int
++    category: str
++    @property
++    def k(self) -> int:
++        return len(self.options)
++
++@dataclasses.dataclass(frozen=True)
++class ScoredOption:
++    text: str
++    raw: float                    # sum log p(option tokens | image, question)
++    lnorm: float                  # raw / n_tokens
++    pmi: float                    # raw - log p(option tokens | question, image zeroed)
++
++@dataclasses.dataclass(frozen=True)
++class QuestionResult:
++    qid: str
++    category: str
++    k: int
++    gold_idx: int
++    pred_idx: int
++    scorer: str                   # "raw" | "lnorm" | "pmi"
++    correct: bool
++
++class LogprobFn(Protocol):
++    """Returns per-token logprobs of `answer` given prefix. blind=True zeroes the image."""
++    def __call__(self, images: list[np.ndarray], question: str, answer: str,
++                 *, blind: bool = False) -> np.ndarray: ...
+diff --git a/src/openpi/eval/vlm_ablation/scoring.py b/src/openpi/eval/vlm_ablation/scoring.py
+new file mode 100644
+index 0000000..c9278f8
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/scoring.py
+@@ -0,0 +1,19 @@
++import numpy as np
++from openpi.eval.vlm_ablation.schema import Item, ScoredOption, QuestionResult, LogprobFn
++
++def score_item(item: Item, logprob_fn: LogprobFn) -> list[ScoredOption]:
++    out = []
++    for opt in item.options:
++        sighted = np.asarray(logprob_fn(item.images, item.question, opt, blind=False), dtype=np.float64)
++        blind = np.asarray(logprob_fn(item.images, item.question, opt, blind=True), dtype=np.float64)
++        raw = float(sighted.sum())
++        n = max(1, sighted.size)
++        out.append(ScoredOption(text=opt, raw=raw, lnorm=raw / n, pmi=raw - float(blind.sum())))
++    return out
++
++def predict(item: Item, scored: list[ScoredOption], scorer: str) -> QuestionResult:
++    vals = [getattr(s, scorer) for s in scored]
++    pred = int(np.argmax(vals))
++    return QuestionResult(qid=item.qid, category=item.category, k=item.k,
++                          gold_idx=item.gold_idx, pred_idx=pred, scorer=scorer,
++                          correct=(pred == item.gold_idx))
+diff --git a/src/openpi/eval/vlm_ablation/tables.py b/src/openpi/eval/vlm_ablation/tables.py
+new file mode 100644
+index 0000000..280ad3b
+--- /dev/null
++++ b/src/openpi/eval/vlm_ablation/tables.py
+@@ -0,0 +1,23 @@
++def _pct(x): return f"{100.0 * x:.1f}"
++
++def main_table(agg, row_order, task_progress) -> str:
++    lines = [r"\begin{tabular}{l ccc c}", r"\toprule",
++             r"Method & Spatial & Goal & Interaction & Task Progress \\", r"\midrule"]
++    for m in row_order:
++        g = agg[m]["groups"]
++        tp = task_progress.get(m)
++        tp_cell = f"{tp:.1f}" if tp is not None else r"--$^{\dagger}$"
++        lines.append(f"{m} & {_pct(g.get('Spatial',0))} & {_pct(g.get('Goal',0))} & "
++                     f"{_pct(g.get('Interaction',0))} & {tp_cell} \\\\")
++    lines += [r"\bottomrule", r"\end{tabular}"]
++    return "\n".join(lines)
++
++def appendix_table(agg, row_order, cat_order) -> str:
++    header = "Method & " + " & ".join(cat_order) + r" \\"
++    lines = [r"\begin{tabular}{l" + " c" * len(cat_order) + "}", r"\toprule", header, r"\midrule"]
++    for m in row_order:
++        by = agg[m]["by_cat"]
++        cells = " & ".join(_pct(by[c]) if c in by else "--" for c in cat_order)
++        lines.append(f"{m} & {cells} \\\\")
++    lines += [r"\bottomrule", r"\end{tabular}"]
++    return "\n".join(lines)
+diff --git a/src/openpi/models/gemma.py b/src/openpi/models/gemma.py
+index d1623d1..ffa262b 100644
+--- a/src/openpi/models/gemma.py
++++ b/src/openpi/models/gemma.py
+@@ -159,6 +159,9 @@ class Attention(nn.Module):
+     """Attention module."""
+ 
+     configs: Sequence[Config]
++    # When False, disable knowledge insulation: the action expert attends to the
++    # backbone K/V without stop_gradient, so flow-matching loss can update the VLM.
++    knowledge_insulation: bool = True
+ 
+     @nn.compact
+     def __call__(self, xs, positions, attn_mask, kv_cache):
+@@ -169,9 +172,11 @@ class Attention(nn.Module):
+ 
+         dtype = next(x.dtype for x in xs if x is not None)  # original dtype, could be half-precision
+ 
+-        qkvs = []
++        # Compute QKV per expert separately (needed for KI path).
++        qkvs_by_expert = []
+         for i, (x, config) in enumerate(zip(xs, self.configs, strict=True)):
+             if x is None:
++                qkvs_by_expert.append(None)
+                 continue
+             if config.num_kv_heads == config.num_heads:
+                 qkv_einsum = lora.Einsum(
+@@ -180,7 +185,7 @@ class Attention(nn.Module):
+                     init_fn=nn.initializers.lecun_normal(in_axis=-2, out_axis=-1, batch_axis=(0, 1)),
+                     lora_config=config.lora_configs.get("attn"),
+                 )
+-                qkvs.append(qkv_einsum("BSD,3KDH->3BSKH", x))
++                qkvs_by_expert.append(qkv_einsum("BSD,3KDH->3BSKH", x))
+             else:
+                 q_einsum = lora.Einsum(
+                     shape=(config.num_heads, config.width, config.head_dim),
+@@ -196,8 +201,85 @@ class Attention(nn.Module):
+                     lora_config=config.lora_configs.get("attn"),
+                 )
+                 k, v = kv_einsum("BSD,2KDH->2BSKH", x)
+-                qkvs.append((q, k, v))
++                qkvs_by_expert.append((q, k, v))
+ 
++        big_neg = -2.3819763e38  # See gemma/modules.py
++
++        # Knowledge-insulated (KI) attention path: 2-expert training, both present, no KV cache.
++        # expert 0 = VLM backbone / prefix tokens
++        # expert 1 = action expert / suffix tokens
++        # The backbone never attends to the action expert.
++        # The action expert attends to backbone K/V but those are stop-gradient'd so the
++        # flow-matching loss cannot update backbone weights through cross-attention.
++        if len(self.configs) == 2 and all(x is not None for x in xs) and kv_cache is None:
++            (q_b, k_b, v_b), (q_a, k_a, v_a) = qkvs_by_expert
++            len_b = xs[0].shape[1]
++            len_a = xs[1].shape[1]
++
++            pos_b = positions[:, :len_b]
++            pos_a = positions[:, len_b : len_b + len_a]
++
++            q_b = _apply_rope(q_b, positions=pos_b)
++            q_b *= self.configs[0].head_dim ** -0.5
++            k_b = _apply_rope(k_b, positions=pos_b)
++
++            q_a = _apply_rope(q_a, positions=pos_a)
++            q_a *= self.configs[0].head_dim ** -0.5
++            k_a = _apply_rope(k_a, positions=pos_a)
++
++            assert q_b.dtype == k_b.dtype == v_b.dtype == dtype
++            assert q_a.dtype == k_a.dtype == v_a.dtype == dtype
++
++            q_b = einops.rearrange(q_b, "B T (K G) H -> B T K G H", K=self.configs[0].num_kv_heads)
++            q_a = einops.rearrange(q_a, "B T (K G) H -> B T K G H", K=self.configs[0].num_kv_heads)
++
++            if attn_mask.shape != (q_b.shape[0], 1, len_b + len_a, len_b + len_a):
++                raise ValueError(
++                    "Knowledge-insulated attention expects a full attention mask of shape "
++                    f"(B, 1, {len_b + len_a}, {len_b + len_a}), got {attn_mask.shape}"
++                )
++
++            mask_bb = attn_mask[:, :, :len_b, :len_b]
++            mask_a_full = attn_mask[:, :, len_b : len_b + len_a, : len_b + len_a]
++
++            # Backbone output: attend only to backbone tokens.
++            logits_bb = jnp.einsum("BTKGH,BSKH->BKGTS", q_b, k_b, preferred_element_type=jnp.float32)
++            masked_logits_bb = jnp.where(mask_bb[:, :, None, :, :], logits_bb, big_neg)
++            probs_bb = jax.nn.softmax(masked_logits_bb, axis=-1).astype(dtype)
++            encoded_b = jnp.einsum("BKGTS,BSKH->BTKGH", probs_bb, v_b)
++            encoded_b = einops.rearrange(encoded_b, "B T K G H -> B T (K G) H")
++
++            # Action-expert output: attend to backbone + action. Under knowledge
++            # insulation, stop gradients through the backbone K/V so flow-matching
++            # loss cannot update the VLM; otherwise let them flow.
++            if self.knowledge_insulation:
++                k_b_for_a = jax.lax.stop_gradient(k_b)
++                v_b_for_a = jax.lax.stop_gradient(v_b)
++            else:
++                k_b_for_a, v_b_for_a = k_b, v_b
++            k_a_full = jnp.concatenate([k_b_for_a, k_a], axis=1)
++            v_a_full = jnp.concatenate([v_b_for_a, v_a], axis=1)
++            logits_a = jnp.einsum("BTKGH,BSKH->BKGTS", q_a, k_a_full, preferred_element_type=jnp.float32)
++            masked_logits_a = jnp.where(mask_a_full[:, :, None, :, :], logits_a, big_neg)
++            probs_a = jax.nn.softmax(masked_logits_a, axis=-1).astype(dtype)
++            encoded_a = jnp.einsum("BKGTS,BSKH->BTKGH", probs_a, v_a_full)
++            encoded_a = einops.rearrange(encoded_a, "B T K G H -> B T (K G) H")
++
++            out = []
++            for i, (encoded_i, config) in enumerate(zip([encoded_b, encoded_a], self.configs, strict=True)):
++                out_einsum = lora.Einsum(
++                    shape=(config.num_heads, config.head_dim, config.width),
++                    name=_name("attn_vec_einsum", i),
++                    init_fn=nn.initializers.lecun_normal(in_axis=(-3, -2), out_axis=-1),
++                    lora_config=config.lora_configs.get("attn"),
++                )
++                out.append(out_einsum("BTNH,NHD->BTD", encoded_i))
++
++            # Return concatenated cache for API compatibility (inference won't use KI path).
++            return out, (jnp.concatenate([k_b, k_a], axis=1), jnp.concatenate([v_b, v_a], axis=1))
++
++        # Standard path: single-expert, cached inference, or >2 experts.
++        qkvs = [qkv for qkv in qkvs_by_expert if qkv is not None]
+         q, k, v = (jnp.concatenate(y, axis=1) for y in zip(*qkvs, strict=True))
+ 
+         q = _apply_rope(q, positions=positions)
+@@ -221,8 +303,6 @@ class Attention(nn.Module):
+                 f"Attention mask with shape {attn_mask.shape} but shapes for q and k are: {q.shape} and {k.shape}"
+             )
+ 
+-        # big_neg = jnp.finfo(logits.dtype).min
+-        big_neg = -2.3819763e38  # See gemma/modules.py
+         masked_logits = jnp.where(attn_mask[:, :, None, :, :], logits, big_neg)
+ 
+         probs = jax.nn.softmax(masked_logits, axis=-1).astype(dtype)
+@@ -288,13 +368,14 @@ class Block(nn.Module):
+ 
+     dropout: float = 0.0
+     dropout_bdims: tuple[int, ...] = ()
++    knowledge_insulation: bool = True
+ 
+     @nn.compact
+     def __call__(self, xs, kv_cache, positions, attn_mask, adarms_cond, deterministic=True):  # noqa: FBT002
+         xs = sharding.activation_sharding_constraint(xs)
+         drop = nn.Dropout(self.dropout, self.dropout_bdims) if self.dropout else lambda x, _: x
+ 
+-        attn = Attention(configs=self.configs, name="attn")
++        attn = Attention(configs=self.configs, knowledge_insulation=self.knowledge_insulation, name="attn")
+ 
+         pre_attn = []
+         gates = []
+@@ -346,6 +427,9 @@ class Module(nn.Module):
+     dropout: float = 0.0
+     dropout_bdims: tuple[int, ...] = ()  # Every float is dropped independently.
+     adarms: bool = False
++    # When False, disable knowledge insulation: the action expert's gradients are
++    # allowed to flow into the backbone K/V during 2-expert training.
++    knowledge_insulation: bool = True
+ 
+     def setup(self):
+         # all experts must have the same depth
+@@ -378,6 +462,7 @@ class Module(nn.Module):
+             configs=self.configs,
+             dropout=self.dropout,
+             dropout_bdims=self.dropout_bdims,
++            knowledge_insulation=self.knowledge_insulation,
+         )
+         self.final_norms = [RMSNorm(name=_name("final_norm", i)) for i in range(len(self.configs))]
+ 
+@@ -410,6 +495,10 @@ class Module(nn.Module):
+             f(e, a)[0] if e is not None else e for f, e, a in zip(self.final_norms, embedded, adarms_cond, strict=True)
+         ], kv_cache
+ 
++    def decode(self, x):
++        """Unembedding: project hidden states to vocabulary logits (tied weights with embedder)."""
++        return self.embedder.decode(x)
++
+     def init(self, use_adarms: Sequence[bool]):
+         """Convenience method for initializing all parameters, necessary due to the quirks of linen."""
+         self.embed(jnp.zeros((1, 1), dtype=jnp.int32))
+diff --git a/src/openpi/models/model.py b/src/openpi/models/model.py
+index 29618b4..c54c497 100644
+--- a/src/openpi/models/model.py
++++ b/src/openpi/models/model.py
+@@ -99,13 +99,30 @@ class Observation(Generic[ArrayT]):
+     # Tokenized prompt mask.
+     tokenized_prompt_mask: at.Bool[ArrayT, "*b l"] | None = None
+ 
+-    # pi0-fast model specific fields.
++    # pi0-fast model specific fields for the standard FAST-only model path.
+ 
+     # Token auto-regressive mask (for FAST autoregressive model).
+     token_ar_mask: at.Int[ArrayT, "*b l"] | None = None
+     # Token loss mask (for FAST autoregressive model).
+     token_loss_mask: at.Bool[ArrayT, "*b l"] | None = None
+ 
++    # Separate FAST fields for the PI0.5 + KI path. These are kept distinct from
++    # tokenized_prompt so that FAST action tokens never share the same attention
++    # stream as the continuous-action suffix.
++    fast_tokens: at.Int[ArrayT, "*b l"] | None = None
++    fast_token_mask: at.Bool[ArrayT, "*b l"] | None = None
++    fast_ar_mask: at.Int[ArrayT, "*b l"] | None = None
++    fast_loss_mask: at.Bool[ArrayT, "*b l"] | None = None
++
++    # Generic autoregressive co-training stream (e.g. SimVQA / VLM data).
++    cotrain_tokens: at.Int[ArrayT, "*b l"] | None = None
++    cotrain_token_mask: at.Bool[ArrayT, "*b l"] | None = None
++    cotrain_ar_mask: at.Int[ArrayT, "*b l"] | None = None
++    cotrain_loss_mask: at.Bool[ArrayT, "*b l"] | None = None
++
++    # Mask indicating whether the continuous action loss should be applied.
++    action_loss_mask: at.Bool[ArrayT, "*b"] | None = None
++
+     @classmethod
+     def from_dict(cls, data: at.PyTree[ArrayT]) -> "Observation[ArrayT]":
+         """This method defines the mapping between unstructured data (i.e., nested dict) to the structured Observation format."""
+@@ -126,6 +143,15 @@ class Observation(Generic[ArrayT]):
+             tokenized_prompt_mask=data.get("tokenized_prompt_mask"),
+             token_ar_mask=data.get("token_ar_mask"),
+             token_loss_mask=data.get("token_loss_mask"),
++            fast_tokens=data.get("fast_tokens"),
++            fast_token_mask=data.get("fast_token_mask"),
++            fast_ar_mask=data.get("fast_ar_mask"),
++            fast_loss_mask=data.get("fast_loss_mask"),
++            cotrain_tokens=data.get("cotrain_tokens"),
++            cotrain_token_mask=data.get("cotrain_token_mask"),
++            cotrain_ar_mask=data.get("cotrain_ar_mask"),
++            cotrain_loss_mask=data.get("cotrain_loss_mask"),
++            action_loss_mask=data.get("action_loss_mask"),
+         )
+ 
+     def to_dict(self) -> at.PyTree[ArrayT]:
+@@ -205,6 +231,15 @@ def preprocess_observation(
+         tokenized_prompt_mask=observation.tokenized_prompt_mask,
+         token_ar_mask=observation.token_ar_mask,
+         token_loss_mask=observation.token_loss_mask,
++        fast_tokens=observation.fast_tokens,
++        fast_token_mask=observation.fast_token_mask,
++        fast_ar_mask=observation.fast_ar_mask,
++        fast_loss_mask=observation.fast_loss_mask,
++        cotrain_tokens=observation.cotrain_tokens,
++        cotrain_token_mask=observation.cotrain_token_mask,
++        cotrain_ar_mask=observation.cotrain_ar_mask,
++        cotrain_loss_mask=observation.cotrain_loss_mask,
++        action_loss_mask=observation.action_loss_mask,
+     )
+ 
+ 
+@@ -277,7 +312,7 @@ class BaseModel(nnx.Module, abc.ABC):
+         actions: Actions,
+         *,
+         train: bool = False,
+-    ) -> at.Float[at.Array, "*b ah"]: ...
++    ) -> tuple[at.Float[at.Array, "*b ah"], dict]: ...
+ 
+     @abc.abstractmethod
+     def sample_actions(self, rng: at.KeyArrayLike, observation: Observation, **kwargs) -> Actions: ...
+diff --git a/src/openpi/models/model_test.py b/src/openpi/models/model_test.py
+index 495dc18..b02d2d7 100644
+--- a/src/openpi/models/model_test.py
++++ b/src/openpi/models/model_test.py
+@@ -1,5 +1,6 @@
+ from flax import nnx
+ import jax
++import jax.numpy as jnp
+ import pytest
+ 
+ from openpi.models import model as _model
+@@ -17,7 +18,7 @@ def test_pi0_model():
+     batch_size = 2
+     obs, act = config.fake_obs(batch_size), config.fake_act(batch_size)
+ 
+-    loss = nnx_utils.module_jit(model.compute_loss)(key, obs, act)
++    loss, _ = nnx_utils.module_jit(model.compute_loss)(key, obs, act)
+     assert loss.shape == (batch_size, config.action_horizon)
+ 
+     actions = nnx_utils.module_jit(model.sample_actions)(key, obs, num_steps=10)
+@@ -32,7 +33,7 @@ def test_pi0_lora_model():
+     batch_size = 2
+     obs, act = config.fake_obs(batch_size), config.fake_act(batch_size)
+ 
+-    loss = nnx_utils.module_jit(model.compute_loss)(key, obs, act)
++    loss, _ = nnx_utils.module_jit(model.compute_loss)(key, obs, act)
+     assert loss.shape == (batch_size, config.action_horizon)
+ 
+     actions = nnx_utils.module_jit(model.sample_actions)(key, obs, num_steps=10)
+@@ -47,7 +48,7 @@ def test_pi0_fast_model():
+     batch_size = 2
+     obs, act = config.fake_obs(batch_size), config.fake_act(batch_size)
+ 
+-    loss = nnx_utils.module_jit(model.compute_loss)(key, obs, act)
++    loss, _ = nnx_utils.module_jit(model.compute_loss)(key, obs, act)
+     assert loss.shape == (batch_size,)
+ 
+     actions = nnx_utils.module_jit(model.sample_actions)(key, obs)
+@@ -62,7 +63,7 @@ def test_pi0_fast_lora_model():
+     batch_size = 2
+     obs, act = config.fake_obs(batch_size), config.fake_act(batch_size)
+ 
+-    loss = nnx_utils.module_jit(model.compute_loss)(key, obs, act)
++    loss, _ = nnx_utils.module_jit(model.compute_loss)(key, obs, act)
+     assert loss.shape == (batch_size,)
+ 
+     actions = nnx_utils.module_jit(model.sample_actions)(key, obs)
+@@ -75,6 +76,100 @@ def test_pi0_fast_lora_model():
+     assert len(lora_state_elems) > 0
+ 
+ 
++def test_pi05_skips_aux_streams_when_unweighted():
++    """With fast/cotrain loss weights at 0, the FAST and cotrain AR branches must
++    not be computed, even when the observation carries active aux streams.
++
++    Regression guard for the "without_fast_and_vqa" config: zero loss weights must
++    short-circuit the expensive backbone AR passes, not just zero their contribution.
++    """
++    key = jax.random.key(0)
++    config = pi0_config.Pi0Config(
++        pi05=True,
++        paligemma_variant="dummy",
++        action_expert_variant="dummy",
++        fast_loss_weight=0.0,
++        cotrain_loss_weight=0.0,
++    )
++    model = config.create(key)
++
++    batch_size = 2
++    obs, act = config.fake_obs(batch_size), config.fake_act(batch_size)
++
++    # Populate FAST + cotrain streams with active content. If the branches ran,
++    # loss_fast / loss_cotrain would be the (nonzero) AR cross-entropy.
++    seq = config.max_token_len
++    active = jnp.ones((batch_size, seq), dtype=bool)
++    toks = jnp.ones((batch_size, seq), dtype=jnp.int32)
++    obs = obs.replace(
++        fast_tokens=toks,
++        fast_token_mask=active,
++        fast_ar_mask=toks,
++        fast_loss_mask=active,
++        cotrain_tokens=toks,
++        cotrain_token_mask=active,
++        cotrain_ar_mask=toks,
++        cotrain_loss_mask=active,
++    )
++
++    _, metrics = nnx_utils.module_jit(model.compute_loss)(key, obs, act)
++
++    assert float(metrics["loss_fast"]) == 0.0
++    assert float(metrics["loss_cotrain"]) == 0.0
++
++
++def test_knowledge_insulation_toggle_controls_backbone_gradient():
++    """The knowledge_insulation flag must control whether flow-matching gradients
++    reach the VLM backbone.
++
++    With a pure flow-matching loss (aux weights 0), the backbone's expert-0 K/V
++    projection (the tensor the action expert cross-attends to) must receive:
++      - zero gradient when knowledge_insulation=True  (stop_gradient blocks it), and
++      - non-zero gradient when knowledge_insulation=False (gradients flow through).
++
++    Uses pi05=False on purpose: the KI stop_gradient branch in gemma.Attention is
++    identical for pi0/pi05, but pi05's adaRMS residual gates are zero-initialized
++    (gemma.RMSNorm modulation Dense uses kernel_init=zeros), so on an *untrained*
++    pi05 model the action expert's attention output is gated to ~0 and NO attention
++    weight (either expert) receives gradient -- which would mask the toggle. pi05=False
++    has no such gating, so the cross-attention gradient path is exercised directly.
++    """
++
++    def backbone_kv_grad_magnitude(*, knowledge_insulation: bool) -> float:
++        key = jax.random.key(0)
++        config = pi0_config.Pi0Config(
++            pi05=False,
++            paligemma_variant="dummy",
++            action_expert_variant="dummy",
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++            knowledge_insulation=knowledge_insulation,
++        )
++        model = config.create(key)
++
++        batch_size = 2
++        obs, act = config.fake_obs(batch_size), config.fake_act(batch_size)
++
++        def loss_fn(m):
++            total_loss, _ = m.compute_loss(key, obs, act)
++            return jnp.mean(total_loss)
++
++        grads = nnx.grad(loss_fn)(model)
++        # Expert-0 K/V weights are named "kv_einsum" (no suffix); expert-1 is
++        # "kv_einsum_1". The "kv_einsum/w" substring selects the backbone only.
++        leaves = jax.tree_util.tree_flatten_with_path(grads)[0]
++        join = lambda kp: "/".join(getattr(k, "key", str(k)) for k in kp)
++        return sum(
++            float(jnp.sum(jnp.abs(v))) for kp, v in leaves if "kv_einsum/w" in join(kp)
++        )
++
++    insulated = backbone_kv_grad_magnitude(knowledge_insulation=True)
++    not_insulated = backbone_kv_grad_magnitude(knowledge_insulation=False)
++
++    assert insulated == 0.0, f"KI on: backbone should get zero grad, got {insulated}"
++    assert not_insulated > 0.0, f"KI off: backbone should get grad, got {not_insulated}"
++
++
+ @pytest.mark.manual
+ def test_model_restore():
+     key = jax.random.key(0)
+@@ -87,7 +182,7 @@ def test_model_restore():
+         _model.restore_params(download.maybe_download("gs://openpi-assets/checkpoints/pi0_base/params"))
+     )
+ 
+-    loss = model.compute_loss(key, obs, act)
++    loss, _ = model.compute_loss(key, obs, act)
+     assert loss.shape == (batch_size, config.action_horizon)
+ 
+     actions = model.sample_actions(key, obs, num_steps=10)
+diff --git a/src/openpi/models/pi0.py b/src/openpi/models/pi0.py
+index ae7c459..831d03d 100644
+--- a/src/openpi/models/pi0.py
++++ b/src/openpi/models/pi0.py
+@@ -5,6 +5,7 @@ import flax.nnx as nnx
+ import flax.nnx.bridge as nnx_bridge
+ import jax
+ import jax.numpy as jnp
++import numpy as np
+ from typing_extensions import override
+ 
+ from openpi.models import model as _model
+@@ -75,6 +76,7 @@ class Pi0(_model.BaseModel):
+                 configs=[paligemma_config, action_expert_config],
+                 embed_dtype=config.dtype,
+                 adarms=config.pi05,
++                knowledge_insulation=config.knowledge_insulation,
+             )
+         )
+         llm.lazy_init(rngs=rngs, method="init", use_adarms=[False, True] if config.pi05 else [False, False])
+@@ -99,28 +101,43 @@ class Pi0(_model.BaseModel):
+             self.action_time_mlp_out = nnx.Linear(action_expert_config.width, action_expert_config.width, rngs=rngs)
+         self.action_out_proj = nnx.Linear(action_expert_config.width, config.action_dim, rngs=rngs)
+ 
++        self.fast_loss_weight = getattr(config, "fast_loss_weight", 0.1)
++        self.cotrain_loss_weight = getattr(config, "cotrain_loss_weight", 0.1)
++
+         # This attribute gets automatically set by model.train() and model.eval().
+         self.deterministic = True
+ 
++    def _encode_images(
++        self, obs: _model.Observation
++    ) -> tuple[list, list]:
++        """Encode all images via SigLIP once. Returns (img_tokens_list, img_masks_list)."""
++        img_tokens_list = []
++        img_masks_list = []
++        for name in obs.images:
++            image_tokens, _ = self.PaliGemma.img(obs.images[name], train=False)
++            img_tokens_list.append(image_tokens)
++            img_masks_list.append(
++                einops.repeat(obs.image_masks[name], "b -> b s", s=image_tokens.shape[1])
++            )
++        return img_tokens_list, img_masks_list
++
+     @at.typecheck
+     def embed_prefix(
+-        self, obs: _model.Observation
++        self,
++        obs: _model.Observation,
++        img_tokens_list: list | None = None,
++        img_masks_list: list | None = None,
+     ) -> tuple[at.Float[at.Array, "b s emb"], at.Bool[at.Array, "b s"], at.Bool[at.Array, " s"]]:
++        if img_tokens_list is None:
++            img_tokens_list, img_masks_list = self._encode_images(obs)
++
+         input_mask = []
+         ar_mask = []
+         tokens = []
+         # embed images
+-        for name in obs.images:
+-            image_tokens, _ = self.PaliGemma.img(obs.images[name], train=False)
+-
++        for image_tokens, image_mask in zip(img_tokens_list, img_masks_list, strict=True):
+             tokens.append(image_tokens)
+-            input_mask.append(
+-                einops.repeat(
+-                    obs.image_masks[name],
+-                    "b -> b s",
+-                    s=image_tokens.shape[1],
+-                )
+-            )
++            input_mask.append(image_mask)
+             # image tokens attend to each other
+             ar_mask += [False] * image_tokens.shape[1]
+ 
+@@ -185,10 +202,71 @@ class Pi0(_model.BaseModel):
+         ar_mask = jnp.array(ar_mask)
+         return tokens, input_mask, ar_mask, adarms_cond
+ 
++    def compute_ar_backbone_loss(
++        self,
++        img_tokens_list: list,
++        img_masks_list: list,
++        tokens: jnp.ndarray | None,
++        token_mask: jnp.ndarray | None,
++        ar_mask: jnp.ndarray | None,
++        loss_mask: jnp.ndarray | None,
++        stream_name: str,
++        batch_size: int,
++    ) -> jnp.ndarray:
++        """Compute AR (next-token prediction) loss over image prefix + token sequence.
++
++        Uses pre-computed image tokens to avoid re-running SigLIP.
++        """
++        if tokens is None:
++            return jnp.zeros((batch_size,), dtype=jnp.float32)
++
++        if token_mask is None or ar_mask is None or loss_mask is None:
++            raise ValueError(f"{stream_name} tokens exist but masks are incomplete")
++
++        # Build sequence: [img_tokens... | text_tokens[:-1]]
++        seq_tokens = list(img_tokens_list)
++        seq_input_mask = list(img_masks_list)
++        seq_ar_mask = [jnp.zeros_like(m, dtype=jnp.bool_) for m in img_masks_list]
++
++        token_embeddings = self.PaliGemma.llm(tokens, method="embed")
++        seq_tokens.append(token_embeddings)
++        seq_input_mask.append(token_mask)
++        seq_ar_mask.append(ar_mask)
++
++        seq_tokens = jnp.concatenate(seq_tokens, axis=1)
++        seq_input_mask = jnp.concatenate(seq_input_mask, axis=1)
++        seq_ar_mask = jnp.concatenate(seq_ar_mask, axis=1)
++
++        attn_mask = make_attn_mask(seq_input_mask, seq_ar_mask)
++        positions = jnp.cumsum(seq_input_mask, axis=1) - 1
++
++        (prefix_out, _), _ = self.PaliGemma.llm(
++            [seq_tokens[:, :-1], None],
++            mask=attn_mask[:, :-1, :-1],
++            positions=positions[:, :-1],
++            adarms_cond=[None, None],
++        )
++
++        target_tokens = tokens[:, 1:]
++        token_len = target_tokens.shape[1]
++        logits = self.PaliGemma.llm(
++            prefix_out[:, -token_len:].astype(jnp.float32),
++            method="decode",
++        )
++
++        targets = jax.nn.one_hot(target_tokens, logits.shape[-1])
++        log_probs = jax.nn.log_softmax(logits, axis=-1)
++        token_logp = jnp.sum(targets * log_probs, axis=-1)
++
++        loss_mask_shifted = loss_mask[:, 1:]
++        denom = jnp.sum(loss_mask_shifted, axis=-1) + 1e-8
++        loss = -jnp.sum(token_logp * loss_mask_shifted, axis=-1) / denom
++        return loss
++
+     @override
+     def compute_loss(
+         self, rng: at.KeyArrayLike, observation: _model.Observation, actions: _model.Actions, *, train: bool = False
+-    ) -> at.Float[at.Array, "*b ah"]:
++    ) -> tuple[at.Float[at.Array, "*b ah"], dict]:
+         preprocess_rng, noise_rng, time_rng = jax.random.split(rng, 3)
+         observation = _model.preprocess_observation(preprocess_rng, observation, train=train)
+ 
+@@ -199,19 +277,153 @@ class Pi0(_model.BaseModel):
+         x_t = time_expanded * noise + (1 - time_expanded) * actions
+         u_t = noise - actions
+ 
+-        # one big forward pass of prefix + suffix at once
+-        prefix_tokens, prefix_mask, prefix_ar_mask = self.embed_prefix(observation)
+-        suffix_tokens, suffix_mask, suffix_ar_mask, adarms_cond = self.embed_suffix(observation, x_t, time)
+-        input_mask = jnp.concatenate([prefix_mask, suffix_mask], axis=1)
+-        ar_mask = jnp.concatenate([prefix_ar_mask, suffix_ar_mask], axis=0)
+-        attn_mask = make_attn_mask(input_mask, ar_mask)
+-        positions = jnp.cumsum(input_mask, axis=1) - 1
+-        (prefix_out, suffix_out), _ = self.PaliGemma.llm(
+-            [prefix_tokens, suffix_tokens], mask=attn_mask, positions=positions, adarms_cond=[None, adarms_cond]
++        batch_size = actions.shape[0]
++
++        # Encode images once via SigLIP — shared across all losses.
++        img_tokens_list, img_masks_list = self._encode_images(observation)
++
++        # ── Expert-0 prefix: [img | text] ────────────────────────────────────
++        prefix_tokens, prefix_mask, _ = self.embed_prefix(
++            observation, img_tokens_list=img_tokens_list, img_masks_list=img_masks_list
+         )
+-        v_t = self.action_out_proj(suffix_out[:, -self.action_horizon :])
++        L_p = prefix_tokens.shape[1]
++
++        # ── Expert-1: action tokens (flow matching) ───────────────────────────
++        suffix_tokens, suffix_mask, _, adarms_cond = self.embed_suffix(observation, x_t, time)
++        L_a = suffix_tokens.shape[1]
++
++        # ── FAST block: embed fast_tokens[:-1] ───────────────────────────────
++        # Skip the FAST stream entirely when it carries no loss weight: its tokens
++        # only exist to produce the AR loss (action tokens never attend to them),
++        # so an unweighted FAST stream is pure dead compute in the backbone pass.
++        has_fast = observation.fast_tokens is not None and self.fast_loss_weight > 0.0
++        if has_fast:
++            fast_emb = self.PaliGemma.llm(observation.fast_tokens[:, :-1], method="embed")
++            fast_in_mask = observation.fast_token_mask[:, :-1]
++            L_f = fast_emb.shape[1]
++        else:
++            L_f = 0
++
++        # ── Cotrain block: embed cotrain_tokens[:-1] ──────────────────────────
++        # Same rationale as FAST: an unweighted cotrain stream contributes nothing
++        # but the backbone forward/decode over its tokens, so skip it.
++        has_cotrain = observation.cotrain_tokens is not None and self.cotrain_loss_weight > 0.0
++        if has_cotrain:
++            cotrain_emb = self.PaliGemma.llm(observation.cotrain_tokens[:, :-1], method="embed")
++            cotrain_in_mask = observation.cotrain_token_mask[:, :-1]
++            L_c = cotrain_emb.shape[1]
++        else:
++            L_c = 0
++
++        # ── Pack expert-0: [prefix | fast[:-1] | cotrain[:-1]] ───────────────
++        bb_parts = [prefix_tokens]
++        bb_mask_parts = [prefix_mask]
++        if has_fast:
++            bb_parts.append(fast_emb)
++            bb_mask_parts.append(fast_in_mask)
++        if has_cotrain:
++            bb_parts.append(cotrain_emb)
++            bb_mask_parts.append(cotrain_in_mask)
++        backbone_tokens = jnp.concatenate(bb_parts, axis=1)
++        backbone_mask = jnp.concatenate(bb_mask_parts, axis=1)
++        L_b = backbone_tokens.shape[1]  # L_p + L_f + L_c
++
++        # ── Block-diagonal attention mask ────────────────────────────────────
++        # Sequence: [prefix(0:L_p) | fast(L_p:L_p+L_f) | cotrain(L_p+L_f:L_b) | action(L_b:L_b+L_a)]
++        # Rules:
++        #   prefix  → prefix  : bidirectional
++        #   fast    → prefix  : full;    fast    → fast    : causal;  fast   ↛ cotrain / action
++        #   cotrain → prefix  : full;    cotrain → cotrain : causal;  cotrain ↛ fast   / action
++        #   action  → prefix  : full (backbone K/V stop_grad'd by KI);
++        #   action  → action  : causal;  action  ↛ fast   / cotrain
++        L_total = L_b + L_a
++        pat = np.zeros((L_total, L_total), dtype=bool)
++        pat[:L_p, :L_p] = True                                                   # prefix ↔ prefix
++        if L_f > 0:
++            pat[L_p:L_p+L_f, :L_p] = True                                       # fast → prefix
++            pat[L_p:L_p+L_f, L_p:L_p+L_f] = np.tril(np.ones((L_f, L_f), bool)) # fast causal
++        if L_c > 0:
++            pat[L_p+L_f:L_b, :L_p] = True                                       # cotrain → prefix
++            pat[L_p+L_f:L_b, L_p+L_f:L_b] = np.tril(np.ones((L_c, L_c), bool)) # cotrain causal
++        pat[L_b:, :L_p] = True                                                   # action → prefix
++        pat[L_b:, L_b:] = np.tril(np.ones((L_a, L_a), bool))                    # action causal
++
++        # Module.__call__ does mask[:, None, :, :] internally, so pass [B, L_total, L_total].
++        pattern = jnp.array(pat)[None]                                           # [1, L_total, L_total]
++        full_mask = jnp.concatenate([backbone_mask, suffix_mask], axis=1)        # [B, L_total]
++        validity = full_mask[:, :, None] & full_mask[:, None, :]                 # [B, L_total, L_total]
++        attn_mask = pattern & validity                                            # [B, L_total, L_total]
++
++        # ── Positions: fast, cotrain, action all reset to start at len(prefix) ──
++        # This matches the 3-pass convention where each stream's tokens start at position L_p.
++        prefix_pos = jnp.cumsum(prefix_mask, axis=1) - 1                        # [B, L_p]
++        valid_prefix_len = jnp.sum(prefix_mask, axis=1, keepdims=True)          # [B, 1]
++        pos_parts = [prefix_pos]
++        if has_fast:
++            pos_parts.append(valid_prefix_len + jnp.cumsum(fast_in_mask, axis=1) - 1)
++        if has_cotrain:
++            pos_parts.append(valid_prefix_len + jnp.cumsum(cotrain_in_mask, axis=1) - 1)
++        pos_parts.append(valid_prefix_len + jnp.cumsum(suffix_mask, axis=1) - 1)
++        positions = jnp.concatenate(pos_parts, axis=1)                          # [B, L_total]
++
++        # ── Single LLM forward pass ───────────────────────────────────────────
++        # KI stop_gradient is applied inside Attention.__call__ for expert-1
++        # attending to expert-0 backbone K/V.
++        (backbone_out, action_out), _ = self.PaliGemma.llm(
++            [backbone_tokens, suffix_tokens],
++            mask=attn_mask,
++            positions=positions,
++            adarms_cond=[None, adarms_cond],
++        )
++
++        # ── Flow matching loss ────────────────────────────────────────────────
++        v_t = self.action_out_proj(action_out[:, -self.action_horizon :])
++        flow_loss = jnp.mean(jnp.square(v_t - u_t), axis=-1)
++        if observation.action_loss_mask is not None:
++            flow_loss = flow_loss * observation.action_loss_mask[:, None].astype(flow_loss.dtype)
+ 
+-        return jnp.mean(jnp.square(v_t - u_t), axis=-1)
++        # ── FAST AR loss (backbone outputs at positions L_p : L_p+L_f) ───────
++        if has_fast:
++            fast_logits = self.PaliGemma.llm(
++                backbone_out[:, L_p : L_p + L_f].astype(jnp.float32), method="decode"
++            )
++            fast_targets = observation.fast_tokens[:, 1:]
++            fast_lm = observation.fast_loss_mask[:, 1:]
++            fast_logp = jnp.sum(
++                jax.nn.one_hot(fast_targets, fast_logits.shape[-1]) * jax.nn.log_softmax(fast_logits, -1), -1
++            )
++            fast_loss = -jnp.sum(fast_logp * fast_lm, -1) / (jnp.sum(fast_lm, -1) + 1e-8)
++        else:
++            fast_loss = jnp.zeros((batch_size,), jnp.float32)
++
++        # ── Cotrain AR loss (backbone outputs at positions L_p+L_f : L_b) ────
++        if has_cotrain:
++            co_logits = self.PaliGemma.llm(
++                backbone_out[:, L_p + L_f : L_b].astype(jnp.float32), method="decode"
++            )
++            co_targets = observation.cotrain_tokens[:, 1:]
++            co_lm = observation.cotrain_loss_mask[:, 1:]
++            co_logp = jnp.sum(
++                jax.nn.one_hot(co_targets, co_logits.shape[-1]) * jax.nn.log_softmax(co_logits, -1), -1
++            )
++            cotrain_loss = -jnp.sum(co_logp * co_lm, -1) / (jnp.sum(co_lm, -1) + 1e-8)
++        else:
++            cotrain_loss = jnp.zeros((batch_size,), jnp.float32)
++
++        total_loss = (
++            flow_loss
++            + self.fast_loss_weight * fast_loss[:, None]
++            + self.cotrain_loss_weight * cotrain_loss[:, None]
++        )
++        metrics = {
++            "loss_flow": jnp.mean(flow_loss),
++            "loss_fast": jnp.mean(fast_loss),
++            "loss_cotrain": jnp.mean(cotrain_loss),
++            "loss_total": jnp.mean(total_loss),
++            "weighted_fast": self.fast_loss_weight * jnp.mean(fast_loss),
++            "weighted_cotrain": self.cotrain_loss_weight * jnp.mean(cotrain_loss),
++        }
++        return total_loss, metrics
+ 
+     @override
+     def sample_actions(
+diff --git a/src/openpi/models/pi0_config.py b/src/openpi/models/pi0_config.py
+index b0f6b66..c561c73 100644
+--- a/src/openpi/models/pi0_config.py
++++ b/src/openpi/models/pi0_config.py
+@@ -32,9 +32,19 @@ class Pi0Config(_model.BaseModelConfig):
+     # This config option is not used directly by the model, but it is read by the ModelTransformFactory.
+     discrete_state_input: bool = None  # type: ignore
+ 
++    # Loss weights for auxiliary AR losses (default 0.1 each).
++    fast_loss_weight: float = 0.1
++    cotrain_loss_weight: float = 0.1
++
++    # When True (default), flow-matching gradients are blocked from updating the VLM
++    # backbone via cross-attention (pi0.5 knowledge insulation). When False, the action
++    # expert's gradients flow into the backbone K/V. Auxiliary AR losses stay orthogonal
++    # (controlled by fast_loss_weight / cotrain_loss_weight).
++    knowledge_insulation: bool = True
++
+     def __post_init__(self):
+         if self.max_token_len is None:
+-            object.__setattr__(self, "max_token_len", 200 if self.pi05 else 48)
++            object.__setattr__(self, "max_token_len", 364 if self.pi05 else 48)
+         if self.discrete_state_input is None:
+             object.__setattr__(self, "discrete_state_input", self.pi05)
+ 
+@@ -71,6 +81,10 @@ class Pi0Config(_model.BaseModelConfig):
+                 state=jax.ShapeDtypeStruct([batch_size, self.action_dim], jnp.float32),
+                 tokenized_prompt=jax.ShapeDtypeStruct([batch_size, self.max_token_len], jnp.int32),
+                 tokenized_prompt_mask=jax.ShapeDtypeStruct([batch_size, self.max_token_len], bool),
++                fast_tokens=jax.ShapeDtypeStruct([batch_size, self.max_token_len], jnp.int32),
++                fast_token_mask=jax.ShapeDtypeStruct([batch_size, self.max_token_len], bool),
++                fast_ar_mask=jax.ShapeDtypeStruct([batch_size, self.max_token_len], jnp.int32),
++                fast_loss_mask=jax.ShapeDtypeStruct([batch_size, self.max_token_len], bool),
+             )
+         action_spec = jax.ShapeDtypeStruct([batch_size, self.action_horizon, self.action_dim], jnp.float32)
+ 
+diff --git a/src/openpi/models/pi0_fast.py b/src/openpi/models/pi0_fast.py
+index e6b5bd1..5979370 100644
+--- a/src/openpi/models/pi0_fast.py
++++ b/src/openpi/models/pi0_fast.py
+@@ -230,7 +230,9 @@ class Pi0FAST(_model.BaseModel):
+         assert observation.token_loss_mask is not None, "Token loss mask is required"
+         loss_mask = observation.token_loss_mask[:, 1:]
+         token_pplx = jnp.sum(targets * logp, axis=-1)
+-        return -jnp.sum(token_pplx * loss_mask, axis=-1) / jnp.clip(jnp.sum(loss_mask, -1), 1)
++        loss = -jnp.sum(token_pplx * loss_mask, axis=-1) / jnp.clip(jnp.sum(loss_mask, -1), 1)
++        metrics = {"loss_total": jnp.mean(loss)}
++        return loss, metrics
+ 
+     @override
+     def sample_actions(
+diff --git a/src/openpi/models/tokenizer.py b/src/openpi/models/tokenizer.py
+index 8a4966d..45774cf 100644
+--- a/src/openpi/models/tokenizer.py
++++ b/src/openpi/models/tokenizer.py
+@@ -48,7 +48,70 @@ class PaligemmaTokenizer:
+         return np.asarray(tokens), np.asarray(mask)
+ 
+ 
++class ARTextTokenizer:
++    """Tokenizer for generic autoregressive co-training text streams.
++
++    Produces a prefix/postfix tokenization where the prefix is attended bidirectionally
++    and the postfix is attended causally with loss applied only on postfix tokens.
++    This matches the language-loss masking style used in the KI paper.
++    """
++
++    def __init__(self, max_len: int = 256):
++        self._max_len = max_len
++
++        path = download.maybe_download("gs://big_vision/paligemma_tokenizer.model", gs={"token": "anon"})
++        with path.open("rb") as f:
++            self._tokenizer = sentencepiece.SentencePieceProcessor(model_proto=f.read())
++
++    def tokenize(self, prompt: str, answer: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++        cleaned_prompt = prompt.strip().replace("_", " ").replace("\n", " ")
++        cleaned_answer = answer.strip().replace("_", " ").replace("\n", " ")
++
++        prefix_tokens = self._tokenizer.encode(cleaned_prompt, add_bos=True) + self._tokenizer.encode("\n")
++        postfix_tokens = self._tokenizer.encode(cleaned_answer, add_eos=True)
++
++        tokens = prefix_tokens + postfix_tokens
++        token_mask = [True] * len(tokens)
++        ar_mask = [0] * len(prefix_tokens) + [1] * len(postfix_tokens)
++        loss_mask = [False] * len(prefix_tokens) + [True] * len(postfix_tokens)
++
++        if len(tokens) < self._max_len:
++            pad_len = self._max_len - len(tokens)
++            padding = [False] * pad_len
++            tokens = tokens + padding
++            token_mask = token_mask + padding
++            ar_mask = ar_mask + padding
++            loss_mask = loss_mask + padding
++        else:
++            if len(tokens) > self._max_len:
++                logging.warning(
++                    f"Token length ({len(tokens)}) exceeds max length ({self._max_len}), truncating. "
++                    "Consider increasing the `max_token_len` in your model config if this happens frequently."
++                )
++            tokens = tokens[: self._max_len]
++            token_mask = token_mask[: self._max_len]
++            ar_mask = ar_mask[: self._max_len]
++            loss_mask = loss_mask[: self._max_len]
++
++        return np.asarray(tokens), np.asarray(token_mask), np.asarray(ar_mask), np.asarray(loss_mask)
++
++
+ class FASTTokenizer:
++    # The FAST tokenizer maps DCT coefficients of the (normalized) action chunk to Unicode
++    # codepoints via chr(). Actions are expected to be normalized to an O(1) range, but
++    # unbounded z-score normalization or un-wrapped delta-action discontinuities can produce
++    # rare extreme outliers. If the resulting codepoint lands in the UTF-16 surrogate range
++    # (0xD800-0xDFFF) or outside the valid Unicode range, the underlying Rust BPE tokenizer
++    # crashes with an opaque `TextEncodeInput must be Union[...]` TypeError.
++    #
++    # For an orthonormal DCT over an action-horizon length T, an elementwise clip of B can
++    # still produce a coefficient as large as B*sqrt(T) (worst case: a sustained offset across
++    # the whole chunk, which is realistic for a corrupted/stuck episode -- not just a single
++    # spike). With scale=10, min_token=-354, clip=10 keeps the worst-case codepoint under ~7000
++    # even for T up to 1000, tens of thousands below the surrogate danger zone (0xD800=55296).
++    # Clip defensively so a single corrupted/outlier sample can't kill a multi-hour training run.
++    _action_clip_value = 10.0
++
+     def __init__(self, max_len: int = 256, fast_tokenizer_path: str = "physical-intelligence/fast"):
+         self._max_len = max_len
+ 
+@@ -75,16 +138,38 @@ class FASTTokenizer:
+         prefix_tokens = self._paligemma_tokenizer.encode(prefix, add_bos=True)
+ 
+         if actions is not None:
+-            # Tokenize actions with FAST tokenizer --> map to last tokens in PaliGemma vocab
+-            action_tokens = self._fast_tokenizer(actions[None])[0]
+-            action_tokens_in_pg = self._act_tokens_to_paligemma_tokens(action_tokens)
+-
+-            # Convention: postfix contains 'Action:' followed by FAST tokens, followed by '|'
+-            postfix_tokens = (
+-                self._paligemma_tokenizer.encode("Action: ")
+-                + action_tokens_in_pg.tolist()
+-                + self._paligemma_tokenizer.encode("|", add_eos=True)
+-            )
++            # `actions` may be a torch.Tensor here (raw dataset samples are torch-backed);
++            # convert explicitly so np.isfinite/np.clip run as numpy ops instead of silently
++            # dispatching to (incompatible) torch.Tensor methods.
++            actions = np.asarray(actions)
++            if not np.all(np.isfinite(actions)) or np.any(np.abs(actions) > self._action_clip_value):
++                logging.warning(
++                    f"Action chunk contains non-finite or extreme values (max abs={np.nanmax(np.abs(actions)):.3g}); "
++                    f"clipping to +-{self._action_clip_value} before FAST tokenization."
++                )
++            actions = np.clip(np.nan_to_num(actions, nan=0.0, posinf=self._action_clip_value, neginf=-self._action_clip_value), -self._action_clip_value, self._action_clip_value)
++
++            # Tokenize actions with FAST tokenizer --> map to last tokens in PaliGemma vocab.
++            # The clip above is derived from the DCT's worst-case gain and should always keep
++            # codepoints far from the surrogate range, but that derivation depends on this
++            # tokenizer's scale/min_token/vocab staying as measured. As a last-resort safety
++            # net (so a wrong assumption here can never again kill a multi-hour training run),
++            # fall back to dropping the FAST postfix for this one sample if tokenization still
++            # fails -- the flow-matching loss for the sample is unaffected.
++            try:
++                action_tokens = self._fast_tokenizer(actions[None])[0]
++                action_tokens_in_pg = self._act_tokens_to_paligemma_tokens(action_tokens)
++                # Convention: postfix contains 'Action:' followed by FAST tokens, followed by '|'
++                postfix_tokens = (
++                    self._paligemma_tokenizer.encode("Action: ")
++                    + action_tokens_in_pg.tolist()
++                    + self._paligemma_tokenizer.encode("|", add_eos=True)
++                )
++            except Exception:
++                logging.exception(
++                    "FAST tokenization failed despite clipping; dropping FAST postfix for this sample."
++                )
++                postfix_tokens = []
+         else:
+             postfix_tokens = []
+ 
+diff --git a/src/openpi/models/tokenizer_test.py b/src/openpi/models/tokenizer_test.py
+index 092c4ae..6fdaeed 100644
+--- a/src/openpi/models/tokenizer_test.py
++++ b/src/openpi/models/tokenizer_test.py
+@@ -1,4 +1,5 @@
+ import numpy as np
++import torch
+ 
+ from openpi.models import tokenizer as _tokenizer
+ 
+@@ -25,3 +26,63 @@ def test_fast_tokenizer():
+ 
+     act = tokenizer.extract_actions(tokens, 3, 2)
+     assert act.shape == (3, 2)
++
++
++def test_fast_tokenizer_accepts_torch_tensor_actions():
++    # Regression test: the real dataloader path hands `actions` in as a torch.Tensor (not a
++    # numpy array). np.isfinite/np.all silently dispatch to the tensor's own (incompatible)
++    # .all() method unless we convert explicitly, which used to crash with
++    # `TypeError: all() received an invalid combination of arguments`.
++    prompt = "pick up the bowl"
++    state = np.random.rand(14).astype(np.float32)
++    action = torch.rand(50, 14, dtype=torch.float32)
++    action[0, 3] = 50_000.0
++    action[1, 5] = float("nan")
++
++    tokenizer = _tokenizer.FASTTokenizer(max_len=256)
++    tokens, token_masks, ar_masks, loss_masks = tokenizer.tokenize(prompt, state, action)
++
++    assert tokens.shape == (256,)
++    assert token_masks.shape == (256,)
++    assert ar_masks.shape == (256,)
++    assert loss_masks.shape == (256,)
++
++
++def test_fast_tokenizer_clips_extreme_outlier_actions():
++    # Regression test: an extreme outlier action value (e.g. from an un-wrapped delta-action
++    # discontinuity or unbounded z-score normalization) used to crash the underlying Rust BPE
++    # tokenizer with `TypeError: TextEncodeInput must be Union[...]` because the DCT coefficient
++    # mapped to a UTF-16 surrogate codepoint. The tokenizer should clip and continue instead.
++    prompt = "pick up the bowl"
++    state = np.random.rand(14).astype(np.float32)
++    action = np.random.rand(50, 14).astype(np.float32)
++    action[0, 3] = 50_000.0
++    action[1, 5] = np.nan
++    action[2, 7] = np.inf
++
++    tokenizer = _tokenizer.FASTTokenizer(max_len=256)
++    tokens, token_masks, ar_masks, loss_masks = tokenizer.tokenize(prompt, state, action)
++
++    assert tokens.shape == (256,)
++    assert token_masks.shape == (256,)
++    assert ar_masks.shape == (256,)
++    assert loss_masks.shape == (256,)
++
++
++def test_fast_tokenizer_clips_sustained_offset_across_chunk():
++    # Regression test: a single-timestep spike is NOT the worst case for the DCT the FAST
++    # tokenizer uses -- a sustained offset across the whole action chunk (e.g. a stuck/corrupted
++    # episode) maximizes the DC coefficient and reaches the Unicode surrogate range at a much
++    # lower elementwise magnitude than a spike does. An earlier clip bound (1000) let this
++    # pattern through and crashed in production; the bound must account for this worst case.
++    prompt = "pick up the bowl"
++    state = np.random.rand(14).astype(np.float32)
++    action = np.full((50, 14), 1000.0, dtype=np.float32)
++
++    tokenizer = _tokenizer.FASTTokenizer(max_len=256)
++    tokens, token_masks, ar_masks, loss_masks = tokenizer.tokenize(prompt, state, action)
++
++    assert tokens.shape == (256,)
++    assert token_masks.shape == (256,)
++    assert ar_masks.shape == (256,)
++    assert loss_masks.shape == (256,)
+diff --git a/src/openpi/policies/libero_policy.py b/src/openpi/policies/libero_policy.py
+index 10611f6..ec9cf64 100644
+--- a/src/openpi/policies/libero_policy.py
++++ b/src/openpi/policies/libero_policy.py
+@@ -7,6 +7,128 @@ from openpi import transforms
+ from openpi.models import model as _model
+ 
+ 
++def make_libero_subtask_lerobot_example() -> dict:
++    """generate example data for Libero Subtask dataset"""
++    return {
++        # 外部相机图像:LeRobot格式为通道优先(3,224,224),uint8
++        "images.agentview_rgb": np.random.randint(256, size=(3, 128, 128), dtype=np.uint8),
++        # 左手腕相机图像:与外部图像格式一致
++        "images.wrist_rgb_left": np.random.randint(256, size=(3, 128, 128), dtype=np.uint8),
++        # 10维状态:由7维(3位置+3轴角+1夹爪)转换而来
++        "state": np.random.rand(10).astype(np.float32),
++        # 高层任务指令
++        "task": "pick up the red block and place it on the blue tray",
++        # 低层子任务指令
++        "subtask": "move arm to block position",
++        # 10维动作:与状态维度匹配
++        "actions": np.random.rand(30, 10).astype(np.float32),
++    }
++
++
++def _parse_lerobot_image(image: np.ndarray) -> np.ndarray:
++    """parse LeRobot image to model input format, strictly corresponding to image conversion logic"""
++    image = np.asarray(image)
++
++    # 处理数据类型:LeRobot图像为uint8,若存在异常则强制转换
++    if np.issubdtype(image.dtype, np.floating):
++        image = (np.clip(image, 0.0, 1.0) * 255).astype(np.uint8)
++
++    # 处理通道与维度:LeRobot为通道优先(3,H,W),转为模型需要的(H,W,3)
++    if image.ndim == 3:
++        if image.shape[0] == 3:  # 标准LeRobot图像格式(3,224,224)
++            image = einops.rearrange(image, "c h w -> h w c")
++        elif image.shape[-1] == 3:  # 异常的通道在后格式,直接使用
++            pass
++        elif image.shape[0] == 1:  # 灰度图扩展为RGB(兼容潜在异常)
++            image = einops.repeat(image, "1 h w -> h w 3")
++        elif image.shape[0] == 4:  # RGBA转RGB(兼容潜在异常)
++            image = einops.rearrange(image[:3, ...], "c h w -> h w c")
++    elif image.ndim == 2:  # 2D灰度图转RGB
++        image = einops.repeat(image, "h w -> h w 3")
++
++    return image
++
++
++@dataclasses.dataclass(frozen=True)
++class LiberoSubtaskInputs(transforms.DataTransformFn):
++    """adapt to support Subtask Libero dataset"""
++
++    model_type: _model.ModelType
++
++    def __call__(self, data: dict) -> dict:
++        # 1. process state: directly read LeRobot's 8-dimensional state
++        state = np.asarray(data["state"], dtype=np.float32)
++        if state.shape != (8,):
++            raise ValueError(f"Libero state dimension error, expected 8, got {state.shape[0]}")
++
++        # 2. process image: parse LeRobot's exterior_image and wrist_image_left
++        exterior_image = _parse_lerobot_image(data["images.agentview_rgb"])
++        wrist_image_left = _parse_lerobot_image(data["images.wrist_rgb_left"])
++
++        # 3. organize image input based on model type
++        match self.model_type:
++            case _model.ModelType.PI0 | _model.ModelType.PI05:
++                # external camera + left wrist camera   
++                image_names = ("agentview_rgb", "wrist_rgb_left")
++                images = (exterior_image, wrist_image_left, np.zeros_like(exterior_image))
++                image_masks = (np.True_, np.True_, np.False_)
++            case _model.ModelType.PI0_FAST:
++                # external camera + padding image + left wrist camera
++                image_names = ("agentview_rgb", "agentview_rgb_padding", "wrist_rgb_left")
++                images = (exterior_image, np.zeros_like(exterior_image), wrist_image_left)
++                image_masks = (np.True_, np.True_, np.True_)
++            case _:
++                raise ValueError(f"Unsupported model type: {self.model_type}")
++
++        # 4. build model input dictionary
++        inputs = {
++            "state": state,
++            "image": dict(zip(image_names, images, strict=True)),
++            "image_mask": dict(zip(image_names, image_masks, strict=True)),
++        }
++
++        # 5. add action data (used during training)
++        if "actions" in data:
++            actions = np.asarray(data["actions"], dtype=np.float32)
++            if actions.shape[-1] != 7:
++                raise ValueError(f"Libero actions dimension error, expected 7, got {actions.shape[0]}")
++            inputs["actions"] = actions
++
++        # 6. ⭐ core: add high-level and low-level task instructions
++        if "task" in data:
++            high_prompt = data["task"]
++            if isinstance(high_prompt, bytes):
++                high_prompt = high_prompt.decode("utf-8")
++            inputs["high_prompt"] = high_prompt
++
++        if "subtask" in data:
++            low_prompt = data["subtask"]
++            if isinstance(low_prompt, bytes):
++                low_prompt = low_prompt.decode("utf-8")
++            inputs["low_prompt"] = low_prompt
++
++        return inputs
++
++
++@dataclasses.dataclass(frozen=True)
++class LiberoSubtaskOutputs(transforms.DataTransformFn):
++    """convert outputs from model to dataset format"""
++
++    def __call__(self, data: dict) -> dict:
++        # only return the first 7 actions
++        return {"actions": np.asarray(data["actions"])[:, :7]}
++
++
++
++import dataclasses
++
++import einops
++import numpy as np
++
++from openpi import transforms
++from openpi.models import model as _model
++
++
+ def make_libero_example() -> dict:
+     """Creates a random input example for the Libero policy."""
+     return {
+diff --git a/src/openpi/training/checkpoints.py b/src/openpi/training/checkpoints.py
+index f32a831..68d565d 100644
+--- a/src/openpi/training/checkpoints.py
++++ b/src/openpi/training/checkpoints.py
+@@ -91,18 +91,40 @@ def restore_state(
+     state: training_utils.TrainState,
+     data_loader: _data_loader.DataLoader,
+     step: int | None = None,
++    sharding: training_utils.TrainState | None = None,
+ ) -> training_utils.TrainState:
+     del data_loader
+ 
+     with at.disable_typechecking():
+         # Split params that can be used for inference into a separate item.
+         train_state, params = _split_params(state)
++
++        items = {
++            "train_state": train_state,
++            "params": {"params": params},
++        }
++
++        restore_kwargs = None
++        if sharding is not None:
++            # Build ArrayRestoreArgs with the target sharding for each leaf so
++            # Orbax can re-shard during load (e.g. when restoring onto a
++            # different device count than was saved).
++            train_state_sh, params_sh = _split_params(sharding)
++            restore_args_train = jax.tree.map(
++                lambda sh: ocp.ArrayRestoreArgs(sharding=sh), train_state_sh
++            )
++            restore_args_params = jax.tree.map(
++                lambda sh: ocp.ArrayRestoreArgs(sharding=sh), params_sh
++            )
++            restore_kwargs = {
++                "train_state": {"restore_args": restore_args_train},
++                "params": {"restore_args": {"params": restore_args_params}},
++            }
++
+         restored = checkpoint_manager.restore(
+             step,
+-            items={
+-                "train_state": train_state,
+-                "params": {"params": params},
+-            },
++            items=items,
++            restore_kwargs=restore_kwargs,
+         )
+     return _merge_params(restored["train_state"], restored["params"])
+ 
+diff --git a/src/openpi/training/config.py b/src/openpi/training/config.py
+index a59cd1c..7d79a0a 100644
+--- a/src/openpi/training/config.py
++++ b/src/openpi/training/config.py
+@@ -20,6 +20,7 @@ import openpi.models.tokenizer as _tokenizer
+ import openpi.policies.aloha_policy as aloha_policy
+ import openpi.policies.droid_policy as droid_policy
+ import openpi.policies.libero_policy as libero_policy
++import openpi.policies.simvla_policy as simvla_policy
+ import openpi.shared.download as _download
+ import openpi.shared.normalize as _normalize
+ import openpi.training.droid_rlds_dataset as droid_rlds_dataset
+@@ -84,7 +85,7 @@ class DataConfig:
+     # Names of keys that will be used by the data loader to generate the action sequence. The length of the
+     # sequence is defined by the `action_horizon` field in the model config. This should be adjusted if your
+     # LeRobot dataset is using different keys to represent the action.
+-    action_sequence_keys: Sequence[str] = ("actions",)
++    action_sequence_keys: Sequence[str] = ("action",)
+ 
+     # If true, will use the LeRobot dataset task to define the prompt.
+     prompt_from_task: bool = False
+@@ -96,6 +97,15 @@ class DataConfig:
+     # Path to the data filter file for DROID dataset
+     filter_dict_path: str | None = None
+ 
++    # Optional SimVQA / VLM cotrain jsonl path.
++    cotrain_jsonl: str | None = None
++    # Fraction of samples drawn from cotrain dataset in mixed training.
++    cotrain_ratio: float = 0.0
++    # Fraction of action (non-cotrain) samples that include FAST AR loss.
++    # 1.0 = all action samples use FAST (default); 0.0 = pure flow matching only.
++    # Leftover action samples (1 - fast_ratio) get fast_loss_mask zeroed out.
++    fast_ratio: float = 1.0
++
+ 
+ class GroupFactory(Protocol):
+     def __call__(self, model_config: _model.BaseModelConfig) -> _transforms.Group:
+@@ -109,12 +119,22 @@ class ModelTransformFactory(GroupFactory):
+     # If provided, will determine the default prompt that be used by the model.
+     default_prompt: str | None = None
+ 
++    # Camera keys (e.g. "left_wrist_0_rgb") whose images should be flipped to correct for a
++    # mis-mounted/mirrored camera. Empty by default; only opt in for datasets known to need it.
++    flip_camera_keys: Sequence[str] = ()
++    # 0 = vertical flip (upside-down fix), 1 = horizontal flip (mirror fix).
++    flip_axis: int = 0
++
+     def __call__(self, model_config: _model.BaseModelConfig) -> _transforms.Group:
++        flip_transforms = (
++            [_transforms.FlipImages(self.flip_camera_keys, axis=self.flip_axis)] if self.flip_camera_keys else []
++        )
+         match model_config.model_type:
+             case _model.ModelType.PI0:
+                 return _transforms.Group(
+                     inputs=[
+                         _transforms.InjectDefaultPrompt(self.default_prompt),
++                        *flip_transforms,
+                         _transforms.ResizeImages(224, 224),
+                         _transforms.TokenizePrompt(
+                             _tokenizer.PaligemmaTokenizer(model_config.max_token_len),
+@@ -127,7 +147,16 @@ class ModelTransformFactory(GroupFactory):
+                 return _transforms.Group(
+                     inputs=[
+                         _transforms.InjectDefaultPrompt(self.default_prompt),
++                        *flip_transforms,
+                         _transforms.ResizeImages(224, 224),
++                        _transforms.EnsureState(model_config.action_dim),
++                        _transforms.EnsureActionsAndMask(model_config.action_horizon, model_config.action_dim),
++                        _transforms.TokenizeFASTInputsSeparate(
++                            _tokenizer.FASTTokenizer(model_config.max_token_len),
++                        ),
++                        _transforms.TokenizeCoTrainTextSeparate(
++                            _tokenizer.ARTextTokenizer(model_config.max_token_len),
++                        ),
+                         _transforms.TokenizePrompt(
+                             _tokenizer.PaligemmaTokenizer(model_config.max_token_len),
+                             discrete_state_input=model_config.discrete_state_input,
+@@ -147,6 +176,7 @@ class ModelTransformFactory(GroupFactory):
+                 return _transforms.Group(
+                     inputs=[
+                         _transforms.InjectDefaultPrompt(self.default_prompt),
++                        *flip_transforms,
+                         _transforms.ResizeImages(224, 224),
+                         _transforms.TokenizeFASTInputs(
+                             tokenizer_cls(model_config.max_token_len, **tokenizer_kwargs),
+@@ -251,7 +281,7 @@ class LeRobotAlohaDataConfig(DataConfigFactory):
+         )
+     )
+     # Action keys that will be used to read the action sequence from the dataset.
+-    action_sequence_keys: Sequence[str] = ("action",)
++    action_sequence_keys: Sequence[str] = ("actions",)
+ 
+     @override
+     def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+@@ -353,6 +383,112 @@ class LeRobotLiberoDataConfig(DataConfigFactory):
+             model_transforms=model_transforms,
+         )
+ 
++@dataclasses.dataclass(frozen=True)
++class LeRobotSimVLADataConfig(DataConfigFactory):
++    use_delta_joint_actions: bool = True
++    # If true, flips the wrist_left camera image to correct for a mis-mounted/mirrored camera.
++    flip_wrist_left: bool = False
++
++    @override
++    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
++        repack_transform = _transforms.Group(
++            inputs=[
++                _transforms.RepackTransform(
++                    {
++                        "observation/images/front": "observation.images.front",
++                        "observation/images/wrist_left": "observation.images.wrist_left",
++                        "observation/images/wrist_right": "observation.images.wrist_right",
++                        "observation/state": "observation.state",
++                        "actions": "action",
++                        "prompt": "prompt",
++                        "task": "task",
++                    }
++                )
++            ]
++        )
++        
++        data_transforms = _transforms.Group(
++            inputs=[simvla_policy.SimVLAInputs(model_type=model_config.model_type)],
++            outputs=[simvla_policy.SimVLAOutputs()],
++            )
++
++        if self.use_delta_joint_actions:
++            delta_action_mask = _transforms.make_bool_mask( 9 , -1 , 9 , -1 , -3)
++            data_transforms = data_transforms.push(
++                inputs=[_transforms.DeltaActions(delta_action_mask)],
++                outputs=[_transforms.AbsoluteActions(delta_action_mask)],
++            )
++
++        flip_camera_keys = ("left_wrist_0_rgb",) if self.flip_wrist_left else ()
++        model_transforms = ModelTransformFactory(flip_camera_keys=flip_camera_keys)(model_config)
++
++        # We return all data transforms for training and inference. No need to change anything here.
++        return dataclasses.replace(
++            self.create_base_config(assets_dirs, model_config),
++            repack_transforms=repack_transform,
++            data_transforms=data_transforms,
++            model_transforms=model_transforms,
++        )
++
++@dataclasses.dataclass(frozen=True)
++class LeRobotSimVLARby1ActiveArmDataConfig(DataConfigFactory):
++    """Same as LeRobotSimVLADataConfig, but drops the idle arm's 10 near-constant action
++    dims (9 delta joints + 1 absolute gripper) before normalization/loss, and reinserts
++    them at inference time (idle joints -> 0 delta == "stay put", idle gripper -> the live
++    observed value). See simvla_policy.DropIdleArmActions / RestoreIdleArmActions."""
++
++    use_delta_joint_actions: bool = True
++    # If true, flips the wrist_left camera image to correct for a mis-mounted/mirrored camera.
++    flip_wrist_left: bool = False
++
++    @override
++    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
++        repack_transform = _transforms.Group(
++            inputs=[
++                _transforms.RepackTransform(
++                    {
++                        "observation/images/front": "observation.images.front",
++                        "observation/images/wrist_left": "observation.images.wrist_left",
++                        "observation/images/wrist_right": "observation.images.wrist_right",
++                        "observation/state": "observation.state",
++                        "actions": "action",
++                        "prompt": "prompt",
++                        "task": "task",
++                    }
++                )
++            ]
++        )
++
++        data_transforms = _transforms.Group(
++            inputs=[simvla_policy.SimVLAInputs(model_type=model_config.model_type)],
++            outputs=[simvla_policy.SimVLAOutputs()],
++            )
++
++        if self.use_delta_joint_actions:
++            delta_action_mask = _transforms.make_bool_mask( 9 , -1 , 9 , -1 , -3)
++            data_transforms = data_transforms.push(
++                inputs=[_transforms.DeltaActions(delta_action_mask)],
++                outputs=[_transforms.AbsoluteActions(delta_action_mask)],
++            )
++
++        # Drop the idle arm's block from the trained action space (inputs, appended after
++        # DeltaActions) and restore it at inference (outputs, prepended before
++        # AbsoluteActions -- see docstrings on the two transforms for why the ordering matters).
++        data_transforms = data_transforms.push(
++            inputs=[simvla_policy.DropIdleArmActions()],
++            outputs=[simvla_policy.RestoreIdleArmActions()],
++        )
++
++        flip_camera_keys = ("left_wrist_0_rgb",) if self.flip_wrist_left else ()
++        model_transforms = ModelTransformFactory(flip_camera_keys=flip_camera_keys)(model_config)
++
++        # We return all data transforms for training and inference. No need to change anything here.
++        return dataclasses.replace(
++            self.create_base_config(assets_dirs, model_config),
++            repack_transforms=repack_transform,
++            data_transforms=data_transforms,
++            model_transforms=model_transforms,
++        )
+ 
+ @dataclasses.dataclass(frozen=True)
+ class RLDSDroidDataConfig(DataConfigFactory):
+@@ -489,7 +625,7 @@ class TrainConfig:
+     # Base directory for config assets (e.g., norm stats).
+     assets_base_dir: str = "./assets"
+     # Base directory for checkpoints.
+-    checkpoint_base_dir: str = "./checkpoints"
++    checkpoint_base_dir: str = "/data4/simvla/checkpoints"
+ 
+     # Random seed that will be used by random generators during training.
+     seed: int = 42
+@@ -497,14 +633,14 @@ class TrainConfig:
+     batch_size: int = 32
+     # Number of workers to use for the data loader. Increasing this number will speed up data loading but
+     # will increase memory and CPU usage.
+-    num_workers: int = 2
++    num_workers: int = 16
+     # Number of train steps (batches) to run.
+     num_train_steps: int = 30_000
+ 
+     # How often (in steps) to log training metrics.
+     log_interval: int = 100
+     # How often (in steps) to save checkpoints.
+-    save_interval: int = 1000
++    save_interval: int = 10000
+     # If set, any existing checkpoints matching step % keep_period == 0 will not be deleted.
+     keep_period: int | None = 5000
+ 
+@@ -549,6 +685,924 @@ class TrainConfig:
+ 
+ # Use `get_config` if you need to get a config by name in your code.
+ _CONFIGS = [
++
++    #
++    # Fine-tuning SimVLA configs
++    #
++    TrainConfig(
++        name="pi05_real_5_50",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, max_token_len=600, knowledge_insulation=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0,),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task5/50",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=64,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++        num_train_steps=50_000,
++    ),
++    TrainConfig(
++        name="pi05_real_5_200",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, max_token_len=730, knowledge_insulation=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0,),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task5/200",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=64,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++        num_train_steps=50_000,
++    ),
++    TrainConfig(
++        name="pi05_real_4_50",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, max_token_len=600, knowledge_insulation=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0,),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task4/50",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=64,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++        num_train_steps=50_000,
++    ),
++    TrainConfig(
++        name="pi05_real_4_200",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, max_token_len=730, knowledge_insulation=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0,),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task4/200",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=64,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++        num_train_steps=50_000,
++    ),
++    TrainConfig(
++        name="pi05_real_3_50",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task3/50",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++        num_train_steps=40_000,
++    ),
++    TrainConfig(
++        name="pi05_real_3_200",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task3/200",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++        num_train_steps=40_000,
++    ),
++    TrainConfig(
++        name="pi05_downstream_50",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/path/to/Isaac-Kitchen-v522-01/all",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
++        num_train_steps=50_000,
++    ),
++    TrainConfig(
++        name="pi05_downstream_200",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/path/to/Isaac-Kitchen-v522-09",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
++        num_train_steps=50_000,
++    ),
++    TrainConfig(
++        name="pi05_simvla_lora",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, paligemma_variant="gemma_2b_lora", action_expert_variant="gemma_300m_lora"),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/simvla_task1",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        freeze_filter=pi0_config.Pi0Config(
++            paligemma_variant="gemma_2b_lora", action_expert_variant="gemma_300m_lora"
++        ).get_freeze_filter(),
++        # Turn off EMA for LoRA finetuning.
++        ema_decay=None,
++#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
++        num_train_steps=35_000,
++    ),
++
++    TrainConfig(
++        name="pi05_simvla_real_task1_50",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task1/50",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
++        num_train_steps=50_000,
++    ),
++    # Stage 2 post-training: fine-tune the SimVLA pretrain checkpoint (step 180000)
++    # on real_demo/task1/50. KI lifted (knowledge_insulation=False) so flow-matching
++    # gradients update the VLM backbone. Flow-matching only: FAST AR loss and SimVQA
++    # cotraining are dropped (fast_loss_weight=0, cotrain_loss_weight=0).
++    TrainConfig(
++        name="pi05_simvla_real_task1_50_ft180k",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task1/50",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++        ),
++        num_train_steps=50_000,
++    ),
++    # Stage 2 post-training: same as above but on real_demo/task3/50.
++    TrainConfig(
++        name="pi05_simvla_real_task3_50_ft180k",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task3/50",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++        ),
++        num_train_steps=50_000,
++    ),
++    # Stage 2 post-training: same as above but on real_demo/task2/50.
++    TrainConfig(
++        name="pi05_simvla_real_task2_50_ft180k",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task2/50",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++        ),
++        num_train_steps=50_000,
++    ),
++    # Stage 2 post-training on the sim+real union (D_cont ∪ D_deploy):
++    # merged dataset simvla_task1_cotrain (2050 sim + 50 real, unified prompt).
++    # Flow-matching only (FAST + SimVQA dropped), KI lifted.
++    TrainConfig(
++        name="pi05_simvla_cotrain_task1",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/simvla_task1_cotrain",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++        ),
++        num_train_steps=50_000,
++    ),
++    # Stage 2 post-training on the sim+real union for bowl2drawer (D_cont ∪ D_deploy):
++    # merged dataset simvla_task2_cotrain (8351 sim + 50 real, single bowl2drawer prompt).
++    # Flow-matching only (FAST + SimVQA dropped), KI lifted.
++    TrainConfig(
++        name="pi05_simvla_cotrain_task2",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/simvla_task2_cotrain",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++        ),
++        num_train_steps=50_000,
++    ),
++    # merged dataset simvla_task3_cotrain (10100 sim pourwater + 50 real, single pour-water prompt).
++    # Flow-matching only (FAST + SimVQA dropped), KI lifted.
++    TrainConfig(
++        name="pi05_simvla_cotrain_task3",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/simvla_task3_cotrain",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++        ),
++        num_train_steps=50_000,
++    ),
++    TrainConfig(
++        name="pi05_simvla_real_task1_200",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task1/200",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
++        num_train_steps=50_000,
++    ),
++    TrainConfig(
++        name="pi05_simvla_real_task2_50",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task2/50",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
++        num_train_steps=50_000,
++    ),
++    TrainConfig(
++        name="pi05_simvla_real_task2_200",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/real_demo/task2/200",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        keep_period=10000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++#        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++#        pytorch_weight_path="/path/to/your/pytorch_weight_path",
++        num_train_steps=50_000,
++    ),
++    # ─────────────────────────────────────────────────────────────────────────
++    TrainConfig(
++        name="pi05_simvla_pretrain_rby1",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/rby1_dataset/pretrain_leftmove",
++            base_config=DataConfig(
++                prompt_from_task=True,
++                cotrain_jsonl="/data4/simvqa/simvqa_cotrain_rby1.jsonl",
++                cotrain_ratio=0.01,
++                fast_ratio=0.5,
++            ),
++            use_delta_joint_actions=True,
++            flip_wrist_left=True,
++        ),
++        batch_size=256,
++        save_interval=1000,
++        keep_period=1000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++        num_train_steps=180_000,
++        num_workers=32,
++    ),
++    # Same as pi05_simvla_pretrain_rby1, but excludes the (mostly idle) other arm's near-
++    # constant action dims from normalization/loss -- see LeRobotSimVLARby1ActiveArmDataConfig.
++    TrainConfig(
++        name="pi05_simvla_pretrain_rby1_active13",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
++        data=LeRobotSimVLARby1ActiveArmDataConfig(
++            repo_id="/data4/simvla/rby1_dataset/pretrain_leftmove",
++            assets=AssetsConfig(asset_id="/data4/simvla/rby1_dataset/pretrain_leftmove_active13"),
++            base_config=DataConfig(
++                prompt_from_task=True,
++                cotrain_jsonl="/data4/simvqa/simvqa_cotrain_rby1.jsonl",
++                cotrain_ratio=0.01,
++                fast_ratio=0.5,
++            ),
++            use_delta_joint_actions=True,
++            flip_wrist_left=True,
++        ),
++        batch_size=256,
++        save_interval=1000,
++        keep_period=1000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++        num_train_steps=180_000,
++        num_workers=32,
++    ),
++    # Post-training from the active13 pretrain checkpoint: flow-matching only (FAST and VQA
++    # dropped: loss weights 0 and ratios 0), knowledge insulation lifted so flow-matching
++    # gradients update the VLM backbone. Uses the active13 data pipeline so the idle arm's
++    # dims [0:10) stay out of normalization/loss, matching how the checkpoint was trained.
++    # Same dataset and 13-dim norm stats (pretrain_leftmove_active13) as the pretrain run, so no
++    # compute_norm_stats step is needed. Starts from a protected copy of pretrain step 10000.
++    TrainConfig(
++        name="pi05_simvla_posttrain_rby1_active13",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLARby1ActiveArmDataConfig(
++            repo_id="/data4/simvla/rby1_dataset/pretrain_leftmove",
++            assets=AssetsConfig(asset_id="/data4/simvla/rby1_dataset/pretrain_leftmove_active13"),
++            base_config=DataConfig(
++                prompt_from_task=True,
++                cotrain_ratio=0.0,
++                fast_ratio=0.0,
++            ),
++            use_delta_joint_actions=True,
++            flip_wrist_left=True,
++        ),
++        batch_size=256,
++        keep_period=5_000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain_rby1_active13/pi05_simvla_pretrain_rby1_active13/15000/params"
++        ),
++        num_train_steps=50_000,
++        num_workers=32,
++    ),
++    TrainConfig(
++        name="pi05_simvla_pretrain",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla_merged_all",
++            base_config=DataConfig(
++                prompt_from_task=True,
++                cotrain_jsonl="/data4/simvqa/simvqa_cotrain.jsonl",
++                cotrain_ratio=0.01,
++                fast_ratio=0.5,
++            ),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        save_interval=1000,
++        keep_period=1000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++        num_train_steps=180_000,
++        num_workers=32,
++    ),
++    TrainConfig(
++        name="pi05_simvla_pretrain_50",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/simvla_pretrain_50",
++            base_config=DataConfig(
++                prompt_from_task=True,
++                cotrain_jsonl="/data4/simvqa/simvqa_cotrain.jsonl",
++                cotrain_ratio=0.01,
++                fast_ratio=0.5,
++            ),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        save_interval=1000,
++        keep_period=1000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++        num_train_steps=180_000,
++        num_workers=32,
++    ),
++    # Same as pi05_simvla_pretrain, but with knowledge insulation DISABLED: flow-matching
++    # gradients are allowed to update the VLM backbone through cross-attention (in addition
++    # to the FAST + VQA AR losses, which are unchanged). Use this to A/B against the KI baseline.
++    TrainConfig(
++        name="pi05_simvla_pretrain_no_ki",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.1, cotrain_loss_weight=0.1, knowledge_insulation=False),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla_merged_all",
++            base_config=DataConfig(
++                prompt_from_task=True,
++                cotrain_jsonl="/data4/simvqa/simvqa_cotrain.jsonl",
++                cotrain_ratio=0.01,
++                fast_ratio=0.5,
++            ),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        save_interval=1000,
++        keep_period=1000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++        num_train_steps=180_000,
++        num_workers=32,
++    ),
++    # Same as pi05_simvla_pretrain, but with the proprioceptive state ALSO placed in the
++    # backbone prefix as discrete tokens (discrete_state_input=True), matching the pi0.5 /
++    # knowledge-insulation paper: the VLM backbone takes images, the language prompt, AND
++    # the tokenized state q_t.
++    #
++    # In every other SimVLA config discrete_state_input=False (inherited from upstream's
++    # pi05_libero_paligemma), which means the prefix is "Task: <instr>\nAction: " with no
++    # state. State reaches the backbone only via the separate FAST stream, whose block the
++    # action expert cannot attend to -- so the flow-matching policy is state-blind at both
++    # train and inference time. This config is the A/B for whether that matters.
++    #
++    # Prefix grows by ~23 discretized numbers (~60-90 tokens); max_token_len=364 already
++    # accommodates it, since the FAST stream tokenizes the same state string plus the FAST
++    # action tokens within the same budget.
++    TrainConfig(
++        name="pi05_simvla_pretrain_state_in_prompt",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=True, fast_loss_weight=0.1, cotrain_loss_weight=0.1),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla_merged_all",
++            base_config=DataConfig(
++                prompt_from_task=True,
++                cotrain_jsonl="/data4/simvqa/simvqa_cotrain.jsonl",
++                cotrain_ratio=0.01,
++                fast_ratio=0.5,
++            ),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        save_interval=1000,
++        keep_period=1000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++        num_train_steps=180_000,
++        num_workers=32,
++    ),
++    TrainConfig(
++        name="pi05_simvla_pretrain_without_fast_and_vqa",
++        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=False, fast_loss_weight=0.0, cotrain_loss_weight=0.0),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla_merged_all",
++            base_config=DataConfig(
++                prompt_from_task=True,
++                cotrain_ratio=0.0,
++                fast_ratio=0.0,
++            ),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        save_interval=1000,
++        keep_period=1000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.PaliGemmaWeightLoader(),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++#        weight_loader=weight_loaders.CheckpointWeightLoader("/data4/simvla/checkpoints/pi05_simvla/simvla_task1/350000/params"),
++        num_train_steps=180_000,
++        num_workers=32,
++    ),
++    # Stage 2 post-training on the full union D_cont ∪ D_deploy:
++    #   D_cont   = simvla_pretrain      146,120 eps / 59.3M frames / 14 tasks (procedural kitchens)
++    #   D_deploy = simvla_deployment       235 eps / 263k frames  (Isaac RoboCasa + Molmospace)
++    # Built by scripts/merge_stage2_union.py as an append-only symlink merge, so pretrain frame
++    # indices are unchanged and bad_indices.json applies verbatim.
++    # Flow-matching only (FAST + SimVQA dropped), KI lifted.
++    TrainConfig(
++        name="pi05_simvla_stage2",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/simvla_stage2_union",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        save_interval=10_000,
++        keep_period=10_000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++        ),
++        num_train_steps=50_000,
++        num_workers=32,
++    ),
++    # Same as pi05_simvla_stage2 (D_cont ∪ D_deploy, flow-matching only, KI off, no FAST / SimVQA),
++    # but initialised from the public pi05_base checkpoint instead of our 180k SimVLA pretrain.
++    # Everything else is held fixed so the two runs isolate the effect of SimVLA pretraining.
++    TrainConfig(
++        name="pi05_simvla_stage2_pi05base",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/simvla_stage2_union",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        save_interval=10_000,
++        keep_period=10_000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
++        # /data4 is full; 5 checkpoints of params + EMA + AdamW state need a few hundred GB.
++        checkpoint_base_dir="/data2/simvla/checkpoints",
++        num_train_steps=50_000,
++        num_workers=32,
++    ),
++    # Post-training on pushchair_all: 1,600 eps / 1.10M frames / single task "Push chair.".
++    # Same embodiment + camera rig as the SimVLA pretrain corpus, but a task the 180k checkpoint
++    # has never seen, and mobile-base driven (omega carries the largest action std).
++    # Both grippers are constant at -1.6, so those two action dims normalize to a constant -1.
++    # Flow-matching only (FAST + SimVQA dropped), KI lifted. Single-task run: expect the
++    # mug/bowl/bottle skills to degrade.
++    TrainConfig(
++        name="pi05_simvla_pushchair",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/pushchair_all",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        save_interval=10_000,
++        keep_period=10_000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++        ),
++        num_train_steps=50_000,
++        num_workers=32,
++    ),
++    TrainConfig(
++        # Bowl-to-sink, fine-tuned from the 180k SimVLA pretrain checkpoint. The data source
++        # (<data>/simvla_bowl2sink) is 47 per-scene LeRobot datasets rather than one
++        # dataset; `scripts/merge_bowl2sink.py` concatenates their `all` splits (full-task
++        # compound prompts) into the single repo_id below.
++        name="pi05_simvla_bowl2sink",
++        model=pi0_config.Pi0Config(
++            pi05=True,
++            action_horizon=50,
++            discrete_state_input=False,
++            knowledge_insulation=False,
++            fast_loss_weight=0.0,
++            cotrain_loss_weight=0.0,
++        ),
++        data=LeRobotSimVLADataConfig(
++            repo_id="/data4/simvla/bowl2sink_merged",
++            base_config=DataConfig(prompt_from_task=True),
++            use_delta_joint_actions=True,
++        ),
++        batch_size=256,
++        # Shard the model across all 4 GPUs rather than replicating it. Data still shards over
++        # both mesh axes, so this is 64 samples/device either way -- it just keeps the ~50 GB of
++        # f32 params + AdamW moments + EMA from being duplicated per device.
++        fsdp_devices=4,
++        save_interval=10_000,
++        keep_period=10_000,
++        lr_schedule=_optimizer.CosineDecaySchedule(
++            warmup_steps=1000,
++            peak_lr=5e-5,
++            decay_steps=600_000,
++            decay_lr=5e-5,
++        ),
++        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
++        ema_decay=0.999,
++        weight_loader=weight_loaders.CheckpointWeightLoader(
++            "/data4/simvla/checkpoints/pi05_simvla_pretrain/pi05_simvla_pretrain/180000/params"
++        ),
++        num_train_steps=50_000,
++        num_workers=32,
++    ),
++
++
+     #
+     # Inference Aloha configs.
+     #
+@@ -930,7 +1984,7 @@ _CONFIGS = [
+         batch_size=2,
+         model=pi0_config.Pi0Config(paligemma_variant="dummy", action_expert_variant="dummy"),
+         save_interval=100,
+-        overwrite=True,
++        overwrite=False,
+         exp_name="debug",
+         num_train_steps=10,
+         wandb_enabled=False,
+@@ -941,7 +1995,7 @@ _CONFIGS = [
+         batch_size=2,
+         model=pi0_config.Pi0Config(paligemma_variant="dummy", action_expert_variant="dummy"),
+         weight_loader=weight_loaders.CheckpointWeightLoader("./checkpoints/debug/debug/9/params"),
+-        overwrite=True,
++        overwrite=False,
+         exp_name="debug",
+         num_train_steps=10,
+         wandb_enabled=False,
+@@ -952,7 +2006,7 @@ _CONFIGS = [
+         data=FakeDataConfig(),
+         batch_size=2,
+         num_train_steps=10,
+-        overwrite=True,
++        overwrite=False,
+         exp_name="debug_pi05",
+         wandb_enabled=False,
+     ),
+diff --git a/src/openpi/training/data_loader.py b/src/openpi/training/data_loader.py
+index 035fa50..af72dd9 100644
+--- a/src/openpi/training/data_loader.py
++++ b/src/openpi/training/data_loader.py
+@@ -3,12 +3,16 @@ import logging
+ import multiprocessing
+ import os
+ import typing
+-from typing import Literal, Protocol, SupportsIndex, TypeVar
++from typing import Any, Literal, Protocol, SupportsIndex, TypeVar
+ 
++import datasets as hf_datasets
+ import jax
+ import jax.numpy as jnp
+-import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
++import lerobot.datasets.lerobot_dataset as lerobot_dataset
++import lerobot.datasets.utils as lerobot_utils
+ import numpy as np
++from PIL import Image
++import pyarrow.dataset as pa_ds
+ import torch
+ 
+ import openpi.models.model as _model
+@@ -16,6 +20,338 @@ import openpi.training.config as _config
+ from openpi.training.droid_rlds_dataset import DroidRldsDataset
+ import openpi.transforms as _transforms
+ 
++
++def _schema_tolerant_load_nested_dataset(pq_dir, features=None, episodes=None):
++    """Drop-in replacement for lerobot's load_nested_dataset that tolerates schema mismatches across chunks.
++
++    Some datasets have extra columns in certain chunks (e.g. stats/action.joint/* added later).
++    Using pyarrow.dataset unifies schemas by filling missing columns with nulls instead of failing.
++    Extra columns not in the target features schema are dropped before casting.
++
++    Two-level caching strategy to ensure DataLoader spawn workers always use memory-mapped files:
++
++    Level 1 — raw cache: keyed by (paths + mtimes + episodes), stores the unified table as-is.
++    Level 2 — features cache: keyed by (paths + mtimes + episodes + features schema), stores the
++        table AFTER dropping extra columns and casting to the requested features schema.
++
++    Workers load from the features cache (level 2) so each worker memory-maps the same Arrow files
++    instead of deserializing a multi-GB in-memory Dataset object.
++    """
++    import hashlib
++
++    paths = sorted(pq_dir.glob("*/*.parquet"))
++    if len(paths) == 0:
++        raise FileNotFoundError(f"Provided directory does not contain any parquet file: {pq_dir}")
++
++    # For small directories (e.g. episode metadata with a handful of files), skip
++    # caching and load directly to avoid the cache overhead.
++    total_size = sum(p.stat().st_size for p in paths)
++    use_cache = total_size > 256 * 1024 * 1024  # cache only if > 256 MB
++
++    if not use_cache:
++        logging.info(f"Loading small schema-tolerant dataset from {len(paths)} parquet files ({total_size//(1024**2)} MB)")
++        arrow_dataset = pa_ds.dataset([str(p) for p in paths], format="parquet")
++        if episodes is not None:
++            table = arrow_dataset.to_table(filter=pa_ds.field("episode_index").isin(episodes))
++        else:
++            table = arrow_dataset.to_table()
++        if features is not None:
++            expected_names = set(features.arrow_schema.names)
++            extra_cols = [c for c in table.schema.names if c not in expected_names]
++            if extra_cols:
++                table = table.drop_columns(extra_cols)
++            table = table.cast(features.arrow_schema)
++        return hf_datasets.Dataset(table)
++
++    # Build cache keys.  Level-1 key is independent of features; level-2 includes features.
++    base_parts = [f"{p}:{p.stat().st_mtime}" for p in paths]
++    if episodes is not None:
++        base_parts.append(str(sorted(episodes)))
++    raw_key = hashlib.md5("\n".join(base_parts).encode()).hexdigest()[:16]
++    raw_cache_dir = pq_dir.parent / f".arrow_cache_{raw_key}.d"
++
++    if features is not None:
++        feat_parts = base_parts + [str(features.arrow_schema)]
++        feat_key = hashlib.md5("\n".join(feat_parts).encode()).hexdigest()[:16]
++        feat_cache_dir = pq_dir.parent / f".arrow_cache_{feat_key}.d"
++    else:
++        feat_cache_dir = None
++
++    def _save_to_disk_atomic(table, dest_dir):
++        """Write a Dataset to disk atomically via a temp directory."""
++        import tempfile, pathlib as _pl
++        tmp = _pl.Path(tempfile.mkdtemp(dir=dest_dir.parent, prefix=".arrow_tmp_"))
++        hf_datasets.Dataset(table).save_to_disk(str(tmp))
++        tmp.rename(dest_dir)
++        logging.info(f"Cached dataset written to {dest_dir}")
++
++    # Fast path: features cache exists → return memory-mapped directly.
++    if feat_cache_dir is not None and feat_cache_dir.exists():
++        logging.info(f"Loading schema-tolerant dataset from features cache: {feat_cache_dir}")
++        return hf_datasets.load_from_disk(str(feat_cache_dir))
++
++    # Medium path: raw cache exists → apply features and (re-)cache the result.
++    if raw_cache_dir.exists():
++        logging.info(f"Loading raw cache: {raw_cache_dir}")
++        ds = hf_datasets.load_from_disk(str(raw_cache_dir))
++        if feat_cache_dir is None:
++            return ds
++        # Check if schema transformation is actually needed.
++        table = ds.data.table
++        expected_names = set(features.arrow_schema.names)
++        extra_cols = [c for c in table.schema.names if c not in expected_names]
++        needs_cast = bool(extra_cols) or (table.schema != features.arrow_schema)
++        if not needs_cast:
++            # Schemas match: return the raw cache directly — no copy needed.
++            # Workers will pickle/unpickle the ConcatenationTable, re-opening the same
++            # mmap files and sharing OS page cache.
++            logging.info("Schema matches raw cache — returning without rebuild")
++            return ds
++        # Apply features schema and cache the result so workers use memory-mapped files.
++        if extra_cols:
++            table = table.drop_columns(extra_cols)
++        table = table.cast(features.arrow_schema)
++        _save_to_disk_atomic(table, feat_cache_dir)
++        return hf_datasets.load_from_disk(str(feat_cache_dir))
++
++    # Slow path: build from parquet files.
++    logging.info(
++        f"Building schema-tolerant dataset from {len(paths)} parquet files "
++        f"({total_size//(1024**2)} MB), will cache at {raw_cache_dir}"
++    )
++    arrow_dataset = pa_ds.dataset([str(p) for p in paths], format="parquet")
++    if episodes is not None:
++        table = arrow_dataset.to_table(filter=pa_ds.field("episode_index").isin(episodes))
++    else:
++        table = arrow_dataset.to_table()
++
++    # Save raw cache first.
++    _save_to_disk_atomic(table, raw_cache_dir)
++
++    ds = hf_datasets.load_from_disk(str(raw_cache_dir))
++
++    if feat_cache_dir is None:
++        return ds
++
++    # Check if schema transformation is actually needed.
++    loaded_table = ds.data.table
++    expected_names = set(features.arrow_schema.names)
++    extra_cols = [c for c in loaded_table.schema.names if c not in expected_names]
++    needs_cast = bool(extra_cols) or (loaded_table.schema != features.arrow_schema)
++    if not needs_cast:
++        logging.info("Schema matches raw cache — returning without rebuild")
++        return ds
++
++    # Apply features schema and save features cache.
++    if extra_cols:
++        loaded_table = loaded_table.drop_columns(extra_cols)
++    loaded_table = loaded_table.cast(features.arrow_schema)
++    _save_to_disk_atomic(loaded_table, feat_cache_dir)
++    return hf_datasets.load_from_disk(str(feat_cache_dir))
++
++
++lerobot_utils.load_nested_dataset = _schema_tolerant_load_nested_dataset
++# lerobot_dataset.py imports load_nested_dataset directly into its namespace, so patch there too.
++lerobot_dataset.load_nested_dataset = _schema_tolerant_load_nested_dataset
++
++
++# ---------------------------------------------------------------------------
++# Frame cache: pre-extracted JPEG frames on disk for O(1) random access.
++# Set OPENPI_FRAME_CACHE=/path/to/frame_cache to enable.
++# When enabled, video decode is replaced with: binary-search timestamps,
++# read 12KB JPEG from disk, PIL decode → ~1ms vs ~700ms for pyav.
++# To revert: unset OPENPI_FRAME_CACHE (falls back to pyav decode).
++# ---------------------------------------------------------------------------
++_FRAME_CACHE_DIR = os.environ.get("OPENPI_FRAME_CACHE", "")
++# Optional RAM-backed mirror (tmpfs, e.g. /dev/shm/frame_cache). Checked first
++# when resolving a cache entry; falls back to _FRAME_CACHE_DIR (NFS) on miss.
++# A subset copy is fine — anything not in the SHM mirror uses the NFS original.
++_FRAME_CACHE_SHM_DIR = os.environ.get("OPENPI_FRAME_CACHE_SHM", "")
++
++# Per-worker cache of loaded timestamps + offsets arrays (memory-mapped).
++_FRAME_CACHE_HEADERS: "dict[str, tuple[np.ndarray, np.ndarray, str]]" = {}
++
++# Per-worker LRU of open file descriptors, keyed by absolute bin_path.
++# Each DataLoader worker is its own process with its own single thread, so no
++# locking is required and fds are never shared across workers.
++from collections import OrderedDict as _OrderedDict
++
++_FRAME_CACHE_FDS: "_OrderedDict[str, typing.BinaryIO]" = _OrderedDict()
++_FRAME_CACHE_FDS_MAX = 256
++
++# Permanent fd pool for NFS-only fallback shards. These pay a prohibitive
++# NFS open() cost each time they'd be reopened, so we open them once per
++# worker and never evict. Populated lazily on first access.
++_FRAME_CACHE_NFS_FDS: "dict[str, typing.BinaryIO]" = {}
++
++
++def _get_frame_cache_fd(bin_path: str):
++    # NFS fallback shards go into the permanent dict (no eviction).
++    if _FRAME_CACHE_SHM_DIR and bin_path.startswith(_FRAME_CACHE_DIR + "/"):
++        fd = _FRAME_CACHE_NFS_FDS.get(bin_path)
++        if fd is not None:
++            return fd
++        fd = open(bin_path, "rb")
++        _FRAME_CACHE_NFS_FDS[bin_path] = fd
++        return fd
++
++    # SHM / single-tier path: LRU.
++    fd = _FRAME_CACHE_FDS.get(bin_path)
++    if fd is not None:
++        _FRAME_CACHE_FDS.move_to_end(bin_path)
++        return fd
++    fd = open(bin_path, "rb")
++    _FRAME_CACHE_FDS[bin_path] = fd
++    while len(_FRAME_CACHE_FDS) > _FRAME_CACHE_FDS_MAX:
++        _, evicted = _FRAME_CACHE_FDS.popitem(last=False)
++        evicted.close()
++    return fd
++
++
++# JPEG decoder: simplejpeg if available (skips PIL Image wrapper + np.asarray copy),
++# PIL fallback otherwise. Both return uint8 HWC ndarrays.
++try:
++    import simplejpeg as _simplejpeg
++
++    def _decode_jpeg_bytes(buf: bytes) -> np.ndarray:
++        return _simplejpeg.decode_jpeg(buf, colorspace="RGB")
++except ImportError:
++    def _decode_jpeg_bytes(buf: bytes) -> np.ndarray:
++        return np.asarray(Image.open(io.BytesIO(buf)).convert("RGB"))
++
++
++def _get_frame_cache_headers(video_path: str):
++    """Load timestamps and offsets arrays for a cached video, with per-worker caching.
++
++    Prefers OPENPI_FRAME_CACHE_SHM (tmpfs/RAM mirror) when the triplet is present
++    there, otherwise falls back to OPENPI_FRAME_CACHE (typically NFS).
++    """
++    cached = _FRAME_CACHE_HEADERS.get(video_path)
++    if cached is not None:
++        return cached
++
++    from pathlib import Path
++    video_p = Path(video_path)
++    parts = video_p.parts
++    try:
++        vid_idx = parts.index("videos")
++    except ValueError:
++        return None
++    rel = Path(*parts[vid_idx + 1:])
++
++    # Prefer the SHM mirror if the triplet exists there; else NFS.
++    cache_base = None
++    if _FRAME_CACHE_SHM_DIR:
++        shm_base = Path(_FRAME_CACHE_SHM_DIR) / rel.parent / rel.stem
++        shm_ts = shm_base.with_name(rel.stem + ".timestamps.npy")
++        if shm_ts.exists():
++            cache_base = shm_base
++    if cache_base is None:
++        cache_base = Path(_FRAME_CACHE_DIR) / rel.parent / rel.stem
++
++    ts_path = cache_base.with_name(rel.stem + ".timestamps.npy")
++    off_path = cache_base.with_name(rel.stem + ".offsets.npy")
++    bin_path = cache_base.with_name(rel.stem + ".frames.bin")
++
++    if not ts_path.exists() or not off_path.exists() or not bin_path.exists():
++        return None
++
++    timestamps = np.load(str(ts_path), mmap_mode="r")
++    offsets = np.load(str(off_path), mmap_mode="r")
++    result = (timestamps, offsets, str(bin_path))
++    _FRAME_CACHE_HEADERS[video_path] = result
++    return result
++
++
++def _frame_cache_decode(video_path, timestamps, tolerance_s, backend="pyav", **kwargs):
++    """Decode frames from pre-extracted JPEG cache.
++
++    Returns torch.uint8 tensor of shape (N, H, W, C). The downstream policy layer
++    (simvla_policy._parse_image) treats uint8 HWC as a no-op.
++
++    Falls back to pyav if cache dir is unset or a header lookup misses.
++    """
++    import torch as _torch
++
++    if not _FRAME_CACHE_DIR:
++        return _lerobot_video_utils._orig_decode(video_path, timestamps, tolerance_s, backend=backend, **kwargs)
++
++    headers = _get_frame_cache_headers(str(video_path))
++    if headers is None:
++        return _lerobot_video_utils._orig_decode(video_path, timestamps, tolerance_s, backend=backend, **kwargs)
++
++    cached_ts, offsets, bin_path = headers
++    fd = _get_frame_cache_fd(bin_path)
++
++    frames = []
++    for ts in timestamps:
++        idx = int(np.searchsorted(cached_ts, ts))
++        if idx >= len(cached_ts):
++            idx = len(cached_ts) - 1
++        elif idx > 0:
++            if abs(cached_ts[idx - 1] - ts) < abs(cached_ts[idx] - ts):
++                idx = idx - 1
++
++        start = int(offsets[idx])
++        end = int(offsets[idx + 1])
++        fd.seek(start)
++        jpeg_bytes = fd.read(end - start)
++
++        frames.append(_decode_jpeg_bytes(jpeg_bytes))  # uint8 HWC
++
++    stacked = np.stack(frames, axis=0)  # (N, H, W, C) uint8
++    return _torch.from_numpy(stacked)
++
++
++import io
++
++import lerobot.datasets.video_utils as _lerobot_video_utils
++
++_lerobot_video_utils._orig_decode = _lerobot_video_utils.decode_video_frames_torchvision
++_lerobot_video_utils.decode_video_frames_torchvision = _frame_cache_decode
++
++
++def _fast_check_cached_episodes_sufficient(self):
++    """Faster replacement for LeRobotDataset._check_cached_episodes_sufficient.
++
++    The original implementation calls path.exists() for every episode × video key,
++    which is O(N_episodes × N_video_keys) filesystem stats.  For 146 K episodes × 3 keys
++    that is 438 K syscalls taking ~45 s.
++
++    We keep the episode-set check (fast, uses preloaded hf_dataset) but skip the
++    per-episode video file check.  If video chunk directories exist for each key we
++    trust that the full set of episode videos is present — avoiding 438 K stat syscalls.
++    """
++    import torch as _torch
++
++    if self.hf_dataset is None or len(self.hf_dataset) == 0:
++        return False
++
++    available_episodes = {
++        ep_idx.item() if isinstance(ep_idx, _torch.Tensor) else ep_idx
++        for ep_idx in self.hf_dataset.unique("episode_index")
++    }
++
++    if self.episodes is None:
++        requested_episodes = set(range(self.meta.total_episodes))
++    else:
++        requested_episodes = set(self.episodes)
++
++    if not requested_episodes.issubset(available_episodes):
++        return False
++
++    # Video check: just verify the chunk directories exist for each video key.
++    # Checking every individual episode file is O(N_episodes) stat calls — too slow.
++    for vid_key in self.meta.video_keys:
++        vid_base = self.root / "videos" / vid_key
++        if not vid_base.exists() or not any(vid_base.iterdir()):
++            return False
++
++    return True
++
++
++lerobot_dataset.LeRobotDataset._check_cached_episodes_sufficient = _fast_check_cached_episodes_sufficient
++
+ T_co = TypeVar("T_co", covariant=True)
+ 
+ 
+@@ -50,13 +386,59 @@ class DataLoader(Protocol[T_co]):
+         raise NotImplementedError("Subclasses of DataLoader should implement __iter__.")
+ 
+ 
++_BAD_SAMPLE_INDICES: set[int] = set()
++
++
++def load_bad_sample_indices(path: str) -> None:
++    """Load a pre-scanned list of known-bad dataset indices from a JSON file.
++
++    Call this once at startup (before creating workers) so that
++    TransformedDataset skips these indices without attempting video decode.
++    The set is process-local; spawn workers will inherit it via the module
++    being re-imported, so load it before creating the DataLoader.
++    """
++    import json
++    global _BAD_SAMPLE_INDICES
++    with open(path) as f:
++        _BAD_SAMPLE_INDICES = set(json.load(f))
++    logging.info(f"Loaded {len(_BAD_SAMPLE_INDICES)} known-bad sample indices from {path}")
++
++
+ class TransformedDataset(Dataset[T_co]):
+     def __init__(self, dataset: Dataset, transforms: Sequence[_transforms.DataTransformFn]):
+         self._dataset = dataset
+         self._transform = _transforms.compose(transforms)
+ 
+     def __getitem__(self, index: SupportsIndex) -> T_co:
+-        return self._transform(self._dataset[index])
++        import random as _random
++        import time as _time
++        idx = index.__index__()
++        # Fast-skip known-bad indices (loaded offline via scan_bad_samples.py).
++        if idx in _BAD_SAMPLE_INDICES:
++            idx = _random.randrange(len(self._dataset))
++        max_retries = 3
++        for attempt in range(max_retries):
++            try:
++                _t0 = _time.perf_counter()
++                _raw = self._dataset[idx]
++                _t1 = _time.perf_counter()
++                _out = self._transform(_raw)
++                _t2 = _time.perf_counter()
++                _load_s = _t1 - _t0
++                _tr_s = _t2 - _t1
++                if _load_s + _tr_s > 5.0:
++                    logging.warning(
++                        f"SLOW_SAMPLE idx={idx} load={_load_s:.2f}s transform={_tr_s:.2f}s"
++                    )
++                return _out
++            except RuntimeError as e:
++                msg = str(e).lower()
++                if not any(tok in msg for tok in ("decode", "truncat", "corrupt", "ffmpeg", "av_")):
++                    raise
++                if attempt == max_retries - 1:
++                    raise
++                logging.warning(f"Retrying decode-failed sample at index {idx} (attempt {attempt+1}): {e}")
++                idx = _random.randrange(len(self._dataset))
+ 
+     def __len__(self) -> int:
+         return len(self._dataset)
+@@ -127,6 +509,120 @@ class FakeDataset(Dataset):
+         return self._num_samples
+ 
+ 
++class JsonlCotrainDataset(Dataset):
++    """Random-access dataset for SimVQA / cotrain JSONL."""
++
++    def __init__(self, jsonl_path: str):
++        self._jsonl_path = jsonl_path
++        self._rows = []
++        with open(jsonl_path, "r", encoding="utf-8") as f:
++            for line in f:
++                line = line.strip()
++                if line:
++                    self._rows.append(__import__("json").loads(line))
++        if not self._rows:
++            raise ValueError(f"No rows found in cotrain jsonl: {jsonl_path}")
++
++    def __len__(self) -> int:
++        return len(self._rows)
++
++    def _load_image(self, path: str | None) -> np.ndarray:
++        if path is None:
++            return np.zeros((224, 224, 3), dtype=np.uint8)
++        with Image.open(path) as im:
++            return np.asarray(im.convert("RGB"))
++
++    def __getitem__(self, index: SupportsIndex) -> dict:
++        row = self._rows[index.__index__()]
++        image = row.get("image", {}) or {}
++        prompt = row.get("prompt", "")
++        return {
++            "prompt": np.asarray(prompt),
++            "image": {
++                "base_0_rgb": self._load_image(image.get("front")),
++                "left_wrist_0_rgb": self._load_image(image.get("wrist_left")),
++                "right_wrist_0_rgb": self._load_image(image.get("wrist_right")),
++            },
++            "image_mask": {
++                "base_0_rgb": np.bool_(image.get("front") is not None),
++                "left_wrist_0_rgb": np.bool_(image.get("wrist_left") is not None),
++                "right_wrist_0_rgb": np.bool_(image.get("wrist_right") is not None),
++            },
++            "cotrain_prompt": np.asarray(row.get("cotrain_prompt", "")),
++            "cotrain_answer": np.asarray(row.get("cotrain_answer", "")),
++        }
++
++
++class MixedDataset(Dataset):
++    """Three-way mixture of: pure-action, action+FAST, and cotrain/VQA samples.
++
++    Per-sample draw (independent of batch):
++      [0, cotrain_ratio)               → VQA cotrain sample
++      [cotrain_ratio, cotrain_ratio +
++        (1-cotrain_ratio)*fast_ratio)  → action sample WITH FAST AR loss
++      rest                             → action sample, fast_loss_mask zeroed (pure flow)
++    """
++
++    def __init__(
++        self,
++        action_dataset: Dataset,
++        cotrain_dataset: Dataset,
++        cotrain_ratio: float,
++        fast_ratio: float = 1.0,
++        seed: int = 0,
++    ):
++        self._action_dataset = action_dataset
++        self._cotrain_dataset = cotrain_dataset
++        self._cotrain_ratio = float(cotrain_ratio)
++        self._fast_ratio = float(fast_ratio)
++        self._seed = int(seed)
++        if not (0.0 <= self._cotrain_ratio <= 1.0):
++            raise ValueError(f"cotrain_ratio must be in [0,1], got {cotrain_ratio}")
++        if not (0.0 <= self._fast_ratio <= 1.0):
++            raise ValueError(f"fast_ratio must be in [0,1], got {fast_ratio}")
++        # Threshold above which a sample is drawn as action+FAST (vs pure action).
++        self._fast_thresh = self._cotrain_ratio + (1.0 - self._cotrain_ratio) * self._fast_ratio
++
++    def __len__(self) -> int:
++        return len(self._action_dataset)
++
++    def __getitem__(self, index: SupportsIndex):
++        idx = index.__index__()
++        rng = np.random.default_rng(self._seed + idx)
++        r = rng.random()
++        if r < self._cotrain_ratio:
++            j = int(rng.integers(0, len(self._cotrain_dataset)))
++            return self._cotrain_dataset[j]
++        j = idx % len(self._action_dataset)
++        sample = self._action_dataset[j]
++        if r >= self._fast_thresh:
++            # Pure action: zero out fast_loss_mask so no FAST AR loss for this sample.
++            sample = dict(sample)
++            if "fast_loss_mask" in sample:
++                sample["fast_loss_mask"] = np.zeros_like(sample["fast_loss_mask"])
++        return sample
++
++
++def transform_cotrain_dataset(dataset: Dataset, data_config: _config.DataConfig, *, skip_norm_stats: bool = False) -> Dataset:
++    """Transform a cotrain dataset that is already in post-data-transform format."""
++    norm_stats = {}
++    if data_config.repo_id != "fake" and not skip_norm_stats:
++        if data_config.norm_stats is None:
++            raise ValueError(
++                "Normalization stats not found. "
++                "Make sure to run `scripts/compute_norm_stats.py --config-name=<your-config>`."
++            )
++        norm_stats = data_config.norm_stats
++
++    return TransformedDataset(
++        dataset,
++        [
++            _transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
++            *data_config.model_transforms.inputs,
++        ],
++    )
++
++
+ def create_torch_dataset(
+     data_config: _config.DataConfig, action_horizon: int, model_config: _model.BaseModelConfig
+ ) -> Dataset:
+@@ -143,6 +639,7 @@ def create_torch_dataset(
+         delta_timestamps={
+             key: [t / dataset_meta.fps for t in range(action_horizon)] for key in data_config.action_sequence_keys
+         },
++        video_backend="pyav",
+     )
+ 
+     if data_config.prompt_from_task:
+@@ -220,6 +717,43 @@ def transform_iterable_dataset(
+     )
+ 
+ 
++def _prewarm_frame_cache_page_cache():
++    """Stream every .frames.bin into the Linux page cache before workers spawn.
++
++    Only pre-warms the NFS cache (_FRAME_CACHE_DIR). If a tmpfs mirror
++    (_FRAME_CACHE_SHM_DIR) is set, pre-warm is skipped — tmpfs already lives
++    in RAM, and pre-warming the NFS fallback adds no value since most reads
++    hit the SHM mirror.
++    """
++    if not _FRAME_CACHE_DIR or _FRAME_CACHE_SHM_DIR:
++        return
++    from pathlib import Path
++    from concurrent.futures import ThreadPoolExecutor
++    import time
++
++    cache_root = Path(_FRAME_CACHE_DIR)
++    bins = sorted(cache_root.rglob("*.frames.bin"))
++    if not bins:
++        logging.info(f"[prewarm] no .frames.bin under {cache_root}, skipping")
++        return
++
++    total_bytes = sum(b.stat().st_size for b in bins)
++    logging.info(f"[prewarm] streaming {len(bins)} shards ({total_bytes/(1024**3):.1f} GB) into page cache")
++    t0 = time.perf_counter()
++
++    def _read_one(path):
++        with open(path, "rb") as f:
++            while f.read(4 * 1024 * 1024):  # 4 MiB at a time
++                pass
++
++    with ThreadPoolExecutor(max_workers=64) as pool:
++        list(pool.map(_read_one, bins))
++
++    elapsed = time.perf_counter() - t0
++    logging.info(f"[prewarm] done in {elapsed:.1f}s "
++                 f"({total_bytes/(1024**3)/elapsed:.2f} GB/s effective)")
++
++
+ def create_data_loader(
+     config: _config.TrainConfig,
+     *,
+@@ -239,6 +773,8 @@ def create_data_loader(
+         skip_norm_stats: Whether to skip data normalization.
+         framework: The framework to use ("jax" or "pytorch").
+     """
++    _prewarm_frame_cache_page_cache()
++
+     data_config = config.data.create(config.assets_dirs, config.model)
+     logging.info(f"data_config: {data_config}")
+ 
+@@ -302,6 +838,17 @@ def create_torch_data_loader(
+     dataset = create_torch_dataset(data_config, action_horizon, model_config)
+     dataset = transform_dataset(dataset, data_config, skip_norm_stats=skip_norm_stats)
+ 
++    if data_config.cotrain_jsonl:
++        cotrain_dataset = JsonlCotrainDataset(data_config.cotrain_jsonl)
++        cotrain_dataset = transform_cotrain_dataset(cotrain_dataset, data_config, skip_norm_stats=skip_norm_stats)
++        dataset = MixedDataset(
++            dataset,
++            cotrain_dataset,
++            cotrain_ratio=data_config.cotrain_ratio,
++            fast_ratio=data_config.fast_ratio,
++            seed=seed,
++        )
++
+     # Use TorchDataLoader for both frameworks
+     # For PyTorch DDP, create DistributedSampler and divide batch size by world size
+     # For JAX, divide by process count
+@@ -319,6 +866,18 @@ def create_torch_data_loader(
+         else:
+             local_batch_size = batch_size
+     else:
++        if jax.process_count() > 1:
++            # Each process feeds the shard of the global batch that lives on its own
++            # devices. Without a per-process sampler every process would draw the same
++            # samples and the global batch would just be process_count identical copies.
++            sampler = torch.utils.data.distributed.DistributedSampler(
++                dataset,
++                num_replicas=jax.process_count(),
++                rank=jax.process_index(),
++                shuffle=shuffle,
++                seed=seed,
++                drop_last=True,
++            )
+         local_batch_size = batch_size // jax.process_count()
+ 
+     logging.info(f"local_batch_size: {local_batch_size}")
+@@ -409,9 +968,6 @@ class TorchDataLoader:
+                 execute in the main process.
+             seed: The seed to use for shuffling the data.
+         """
+-        if jax.process_count() > 1:
+-            raise NotImplementedError("Data loading with multiple processes is not supported.")
+-
+         if len(dataset) < local_batch_size:
+             raise ValueError(f"Local batch size ({local_batch_size}) is larger than the dataset size ({len(dataset)}).")
+ 
+@@ -437,6 +993,7 @@ class TorchDataLoader:
+             shuffle=(sampler is None and shuffle),  # Don't shuffle if using sampler
+             sampler=sampler,
+             num_workers=num_workers,
++            prefetch_factor=4 if num_workers > 0 else None,
+             multiprocessing_context=mp_context,
+             persistent_workers=num_workers > 0,
+             collate_fn=_collate_fn,
+@@ -451,7 +1008,12 @@ class TorchDataLoader:
+ 
+     def __iter__(self):
+         num_items = 0
++        epoch = 0
+         while True:
++            sampler = self._data_loader.sampler
++            if hasattr(sampler, "set_epoch"):
++                sampler.set_epoch(epoch)
++            epoch += 1
+             data_iter = iter(self._data_loader)
+             while True:
+                 if self._num_batches is not None and num_items >= self._num_batches:
+@@ -481,6 +1043,56 @@ def _worker_init_fn(worker_id: int) -> None:
+     # means that this approach will not work for selecting the backend.
+     os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+     os.environ["XLA_PYTHON_CLIENT_ALLOCATOR"] = "platform"
++    # Load known-bad sample indices so this worker skips them without disk I/O.
++    # The path is passed via env var because spawn workers don't share main-process memory.
++    bad_path = os.environ.get("OPENPI_BAD_INDICES_PATH", "")
++    if bad_path:
++        try:
++            load_bad_sample_indices(bad_path)
++        except Exception as e:
++            logging.warning(f"Worker {worker_id}: could not load bad indices from {bad_path}: {e}")
++
++    # Pre-open NFS fallback shards (those NOT present in SHM mirror) so the
++    # worker pays the NFS open() cost exactly once, up front, in parallel with
++    # other workers — instead of paying it on a cold miss during training.
++    if _FRAME_CACHE_SHM_DIR and _FRAME_CACHE_DIR:
++        from pathlib import Path
++        from concurrent.futures import ThreadPoolExecutor
++        import time
++
++        nfs_root = Path(_FRAME_CACHE_DIR)
++        shm_root = Path(_FRAME_CACHE_SHM_DIR)
++        try:
++            nfs_bins = list(nfs_root.rglob("*.frames.bin"))
++        except OSError as e:
++            logging.warning(f"Worker {worker_id}: cannot scan NFS cache: {e}")
++            return
++
++        fallback_bins = []
++        for b in nfs_bins:
++            rel = b.relative_to(nfs_root)
++            shm_bin = shm_root / rel
++            if not shm_bin.exists():
++                fallback_bins.append(b)
++
++        if not fallback_bins:
++            return
++
++        t0 = time.perf_counter()
++
++        def _open_one(path):
++            try:
++                _FRAME_CACHE_NFS_FDS[str(path)] = open(str(path), "rb")
++            except OSError as e:
++                logging.warning(f"Worker {worker_id}: failed to pre-open {path}: {e}")
++
++        with ThreadPoolExecutor(max_workers=16) as pool:
++            list(pool.map(_open_one, fallback_bins))
++
++        elapsed = time.perf_counter() - t0
++        logging.info(
++            f"Worker {worker_id}: pre-opened {len(_FRAME_CACHE_NFS_FDS)} NFS fallback fds in {elapsed:.1f}s"
++        )
+ 
+ 
+ class RLDSDataLoader:
+diff --git a/src/openpi/training/frame_cache_decode_test.py b/src/openpi/training/frame_cache_decode_test.py
+new file mode 100644
+index 0000000..0bb00dc
+--- /dev/null
++++ b/src/openpi/training/frame_cache_decode_test.py
+@@ -0,0 +1,120 @@
++"""Tests for _frame_cache_decode in data_loader.py.
++
++These tests build a tiny synthetic JPEG-per-frame cache on disk, then exercise
++_frame_cache_decode directly. They do NOT touch the training loop.
++"""
++
++import importlib
++import os
++from pathlib import Path
++
++import numpy as np
++import pytest
++import simplejpeg
++import torch
++
++
++def _build_synthetic_cache(cache_root: Path, *, n_frames: int = 3) -> tuple[Path, list[float]]:
++    """Write a synthetic cache at cache_root/cam/chunk-000/file-000.*.
++
++    Returns (fake_video_path, timestamps). The fake_video_path is not a real file;
++    it exists only so _get_frame_cache_headers can parse it into a cache path.
++    """
++    cam_dir = cache_root / "cam" / "chunk-000"
++    cam_dir.mkdir(parents=True, exist_ok=True)
++    stem = "file-000"
++
++    timestamps = [0.0, 0.05, 0.10][:n_frames]
++    offsets = [0]
++    jpeg_blob = b""
++    for i in range(n_frames):
++        frame = np.full((8, 8, 3), 50 + i * 50, dtype=np.uint8)
++        jpeg = simplejpeg.encode_jpeg(frame, quality=85, colorspace="RGB")
++        jpeg_blob += jpeg
++        offsets.append(len(jpeg_blob))
++
++    np.save(str(cam_dir / f"{stem}.timestamps.npy"), np.array(timestamps, dtype=np.float64))
++    np.save(str(cam_dir / f"{stem}.offsets.npy"), np.array(offsets, dtype=np.uint64))
++    (cam_dir / f"{stem}.frames.bin").write_bytes(jpeg_blob)
++
++    # Fake video path: must contain a "videos" segment so _get_frame_cache_headers
++    # can derive the cache path. The file itself need not exist.
++    fake_video_path = cache_root.parent / "videos" / "cam" / "chunk-000" / f"{stem}.mp4"
++    return fake_video_path, timestamps
++
++
++@pytest.fixture
++def frame_cache_env(tmp_path, monkeypatch):
++    """Set up a synthetic cache and reload data_loader so the monkey-patch picks it up."""
++    cache_root = tmp_path / "frame_cache"
++    cache_root.mkdir()
++    monkeypatch.setenv("OPENPI_FRAME_CACHE", str(cache_root))
++
++    from openpi.training import data_loader
++    importlib.reload(data_loader)
++
++    # Reset caches so tests are independent.
++    data_loader._FRAME_CACHE_HEADERS.clear()
++    if hasattr(data_loader, "_FRAME_CACHE_FDS"):
++        for fd in data_loader._FRAME_CACHE_FDS.values():
++            fd.close()
++        data_loader._FRAME_CACHE_FDS.clear()
++
++    return data_loader, cache_root
++
++
++def test_decode_returns_uint8_hwc(frame_cache_env, tmp_path):
++    data_loader, cache_root = frame_cache_env
++    video_path, timestamps = _build_synthetic_cache(cache_root)
++
++    result = data_loader._frame_cache_decode(str(video_path), timestamps, tolerance_s=0.01)
++
++    assert isinstance(result, torch.Tensor)
++    assert result.dtype == torch.uint8, f"expected uint8, got {result.dtype}"
++    assert result.shape == (3, 8, 8, 3), f"expected (N, H, W, C), got {tuple(result.shape)}"
++    # First frame is ~50, last is ~150 (JPEG lossy but close).
++    assert abs(int(result[0].float().mean()) - 50) < 10
++    assert abs(int(result[-1].float().mean()) - 150) < 10
++
++
++def test_decode_reuses_file_descriptor(frame_cache_env, tmp_path):
++    data_loader, cache_root = frame_cache_env
++    video_path, timestamps = _build_synthetic_cache(cache_root)
++
++    data_loader._frame_cache_decode(str(video_path), [timestamps[0]], tolerance_s=0.01)
++    assert len(data_loader._FRAME_CACHE_FDS) == 1
++    fd_after_first = next(iter(data_loader._FRAME_CACHE_FDS.values()))
++
++    data_loader._frame_cache_decode(str(video_path), [timestamps[1]], tolerance_s=0.01)
++    assert len(data_loader._FRAME_CACHE_FDS) == 1, "should not reopen the same file"
++    assert next(iter(data_loader._FRAME_CACHE_FDS.values())) is fd_after_first
++
++
++def test_decode_lru_evicts_when_over_cap(frame_cache_env, tmp_path, monkeypatch):
++    data_loader, cache_root = frame_cache_env
++    # Shrink cap to 2 so the test doesn't need many videos.
++    monkeypatch.setattr(data_loader, "_FRAME_CACHE_FDS_MAX", 2)
++
++    # Build three distinct cached videos.
++    paths = []
++    for i in range(3):
++        cam = cache_root / f"cam{i}" / "chunk-000"
++        cam.mkdir(parents=True)
++        stem = "file-000"
++        frame = np.full((8, 8, 3), 100, dtype=np.uint8)
++        jpeg = simplejpeg.encode_jpeg(frame, quality=85, colorspace="RGB")
++        np.save(str(cam / f"{stem}.timestamps.npy"), np.array([0.0], dtype=np.float64))
++        np.save(str(cam / f"{stem}.offsets.npy"), np.array([0, len(jpeg)], dtype=np.uint64))
++        (cam / f"{stem}.frames.bin").write_bytes(jpeg)
++        paths.append(cache_root.parent / "videos" / f"cam{i}" / "chunk-000" / f"{stem}.mp4")
++
++    for p in paths:
++        data_loader._frame_cache_decode(str(p), [0.0], tolerance_s=0.01)
++
++    assert len(data_loader._FRAME_CACHE_FDS) == 2, (
++        f"expected LRU cap of 2, got {len(data_loader._FRAME_CACHE_FDS)}"
++    )
++    # Oldest (paths[0]) should have been evicted. The cache key is the bin_path
++    # inside cache_root, not the fake video path.
++    evicted_bin = str(cache_root / "cam0" / "chunk-000" / "file-000.frames.bin")
++    assert evicted_bin not in data_loader._FRAME_CACHE_FDS
+diff --git a/src/openpi/training/weight_loaders.py b/src/openpi/training/weight_loaders.py
+index 0eee1c6..f32bba8 100644
+--- a/src/openpi/training/weight_loaders.py
++++ b/src/openpi/training/weight_loaders.py
+@@ -63,9 +63,20 @@ class PaliGemmaWeightLoader(WeightLoader):
+     """
+ 
+     def load(self, params: at.Params) -> at.Params:
+-        path = download.maybe_download(
+-            "gs://vertex-model-garden-paligemma-us/paligemma/pt_224.npz", gs={"token": "anon"}
+-        )
++        import os
++        from pathlib import Path
++
++        local = os.environ.get("PALIGEMMA_NPZ", "")
++        if not local:
++            raise RuntimeError(
++                "PALIGEMMA_NPZ is not set. Point it to your local paligemma *.npz file."
++            )
++        path = Path(local)
++
++        print(f"[PaliGemmaWeightLoader] loading from local: {path}")
++#        path = download.maybe_download(
++#            "gs://vertex-model-garden-paligemma-us/paligemma/pt_224.npz", gs={"token": "anon"}
++#        )
+         with path.open("rb") as f:
+             flat_params = dict(np.load(f, allow_pickle=False))
+         loaded_params = {"PaliGemma": flax.traverse_util.unflatten_dict(flat_params, sep="/")["params"]}
+diff --git a/src/openpi/transforms.py b/src/openpi/transforms.py
+index 272375e..22372aa 100644
+--- a/src/openpi/transforms.py
++++ b/src/openpi/transforms.py
+@@ -191,6 +191,23 @@ class ResizeImages(DataTransformFn):
+         return data
+ 
+ 
++@dataclasses.dataclass(frozen=True)
++class FlipImages(DataTransformFn):
++    """Flips the named camera images to correct for a mis-mounted/mirrored camera.
++
++    `axis=0` flips vertically (upside-down fix), `axis=1` flips horizontally (mirror fix).
++    """
++
++    camera_keys: Sequence[str]
++    axis: int = 0
++
++    def __call__(self, data: DataDict) -> DataDict:
++        data["image"] = {
++            k: (np.flip(v, axis=self.axis) if k in self.camera_keys else v) for k, v in data["image"].items()
++        }
++        return data
++
++
+ @dataclasses.dataclass(frozen=True)
+ class SubsampleActions(DataTransformFn):
+     stride: int
+@@ -306,6 +323,116 @@ class ExtractFASTActions(DataTransformFn):
+         }
+ 
+ 
++@dataclasses.dataclass(frozen=True)
++class EnsureState(DataTransformFn):
++    """Ensure a state field exists. Useful for non-action / VLM co-training examples."""
++
++    model_action_dim: int
++
++    def __call__(self, data: DataDict) -> DataDict:
++        if "state" not in data:
++            data["state"] = np.zeros((self.model_action_dim,), dtype=np.float32)
++        return data
++
++
++@dataclasses.dataclass(frozen=True)
++class EnsureActionsAndMask(DataTransformFn):
++    """Ensure actions exist and add an action-loss mask.
++
++    Action examples get action_loss_mask=True. Non-action examples get zero dummy
++    actions and action_loss_mask=False so they can still flow through the same
++    PI0.5 training pipeline while skipping the continuous action loss.
++    """
++
++    action_horizon: int
++    model_action_dim: int
++
++    def __call__(self, data: DataDict) -> DataDict:
++        has_actions = "actions" in data
++        if not has_actions:
++            data["actions"] = np.zeros((self.action_horizon, self.model_action_dim), dtype=np.float32)
++        data["action_loss_mask"] = np.asarray(has_actions, dtype=np.bool_)
++        return data
++
++
++@dataclasses.dataclass(frozen=True)
++class TokenizeFASTInputsSeparate(DataTransformFn):
++    """Generate FAST tokens into separate fields for PI0.5 + KI training.
++
++    For non-action cotrain examples (action_loss_mask=False), emit a padded dummy
++    FAST stream with zero token/loss masks so FAST contributes zero loss while the
++    pytree structure remains consistent across mixed batches.
++    """
++
++    tokenizer: _tokenizer.FASTTokenizer
++
++    def __call__(self, data: DataDict) -> DataDict:
++        prompt = data.get("prompt", None)
++        if prompt is None:
++            raise ValueError("Prompt is required")
++
++        if not isinstance(prompt, str):
++            prompt = prompt.item()
++
++        state = data["state"]
++        action_loss_mask = bool(data.get("action_loss_mask", True))
++        if action_loss_mask:
++            actions = data.get("actions")
++            tokens, token_mask, ar_mask, loss_mask = self.tokenizer.tokenize(prompt, state, actions)
++        else:
++            max_len = self.tokenizer._max_len
++            tokens = np.zeros((max_len,), dtype=np.int32)
++            token_mask = np.zeros((max_len,), dtype=np.bool_)
++            ar_mask = np.zeros((max_len,), dtype=np.int32)
++            loss_mask = np.zeros((max_len,), dtype=np.bool_)
++
++        return {
++            **data,
++            "fast_tokens": tokens,
++            "fast_token_mask": token_mask,
++            "fast_ar_mask": ar_mask,
++            "fast_loss_mask": loss_mask,
++        }
++
++
++@dataclasses.dataclass(frozen=True)
++class TokenizeCoTrainTextSeparate(DataTransformFn):
++    """Tokenize a separate autoregressive co-training text stream.
++
++    Always emits cotrain token fields so mixed action/cotrain batches collate into
++    the same pytree structure.
++    """
++
++    tokenizer: _tokenizer.ARTextTokenizer
++    prompt_key: str = "cotrain_prompt"
++    answer_key: str = "cotrain_answer"
++
++    def __call__(self, data: DataDict) -> DataDict:
++        prompt = data.pop(self.prompt_key, None)
++        answer = data.pop(self.answer_key, None)
++
++        if prompt is None or answer is None:
++            max_len = self.tokenizer._max_len
++            tokens = np.zeros((max_len,), dtype=np.int32)
++            token_mask = np.zeros((max_len,), dtype=np.bool_)
++            ar_mask = np.zeros((max_len,), dtype=np.int32)
++            loss_mask = np.zeros((max_len,), dtype=np.bool_)
++        else:
++            if not isinstance(prompt, str):
++                prompt = prompt.item()
++            if not isinstance(answer, str):
++                answer = answer.item()
++            tokens, token_mask, ar_mask, loss_mask = self.tokenizer.tokenize(prompt, answer)
++
++        return {
++            **data,
++            "cotrain_tokens": tokens,
++            "cotrain_token_mask": token_mask,
++            "cotrain_ar_mask": ar_mask,
++            "cotrain_loss_mask": loss_mask,
++        }
++
++
+ @dataclasses.dataclass(frozen=True)
+ class PromptFromLeRobotTask(DataTransformFn):
+     """Extracts a prompt from the current LeRobot dataset task."""
+@@ -313,13 +440,26 @@ class PromptFromLeRobotTask(DataTransformFn):
+     # Contains the LeRobot dataset tasks (dataset.meta.tasks).
+     tasks: dict[int, str]
+ 
++
+     def __call__(self, data: DataDict) -> DataDict:
+         if "task_index" not in data:
+             raise ValueError('Cannot extract prompt without "task_index"')
+ 
+         task_index = int(data["task_index"])
+-        if (prompt := self.tasks.get(task_index)) is None:
+-            raise ValueError(f"{task_index=} not found in task mapping: {self.tasks}")
++        import pandas as _pd
++        if isinstance(self.tasks, _pd.DataFrame):
++            # lerobot tasks.parquet: single `task_index` column, task string is the
++            # DataFrame's (unnamed) index.
++            mask = self.tasks["task_index"] == task_index
++            matches = self.tasks.index[mask].tolist()
++            if not matches:
++                raise ValueError(f"{task_index=} not found in tasks DataFrame")
++            prompt = str(matches[0])
++        else:
++            # Older lerobot / dict-based tasks mapping.
++            prompt = self.tasks.get(task_index)
++            if prompt is None:
++                raise ValueError(f"{task_index=} not found in task mapping: {self.tasks}")
+ 
+         return {**data, "prompt": prompt}
+ 
+diff --git a/src/openpi/policies/simvla_policy.py b/src/openpi/policies/simvla_policy.py
+new file mode 100644
+index 0000000..85a0f65
+--- /dev/null
++++ b/src/openpi/policies/simvla_policy.py
+@@ -0,0 +1,158 @@
++import dataclasses
++
++import einops
++import numpy as np
++
++from openpi import transforms
++from openpi.models import model as _model
++
++
++def make_simvla_example() -> dict:
++    """Creates a random input example for the simvla policy."""
++    return {
++        "observation/state": np.random.rand(23),
++        "observation/images/front": np.random.randint(256, size=(240, 320, 3), dtype=np.uint8),
++        "observation/images/wrist_left": np.random.randint(256, size=(240, 320, 3), dtype=np.uint8),
++        "observation/images/wrist_right": np.random.randint(256, size=(240, 320, 3), dtype=np.uint8),
++        "prompt": "do something",
++    }
++
++
++def _parse_image(image) -> np.ndarray:
++    image = np.asarray(image)
++    if np.issubdtype(image.dtype, np.floating):
++        image = (255 * image).astype(np.uint8)
++    if image.shape[0] == 3:
++        image = einops.rearrange(image, "c h w -> h w c")
++    return image
++
++
++@dataclasses.dataclass(frozen=True)
++class SimVLAInputs(transforms.DataTransformFn):
++    """
++    This class is used to convert inputs to the model to the expected format. It is used for both training and inference.
++
++    For your own dataset, you can copy this class and modify the keys based on the comments below to pipe
++    the correct elements of your dataset into the model.
++    """
++
++    # Determines which model will be used.
++    # Do not change this for your own dataset.
++    model_type: _model.ModelType
++
++    def __call__(self, data: dict) -> dict:
++        # Possibly need to parse images to uint8 (H,W,C) since LeRobot automatically
++        # stores as float32 (C,H,W), gets skipped for policy inference.
++        # Keep this for your own dataset, but if your dataset stores the images
++        # in a different key than "observation/image" or "observation/wrist_image",
++        # you should change it below.
++        # Pi0 models support three image inputs at the moment: one third-person view,
++        # and two wrist views (left and right). If your dataset does not have a particular type
++        # of image, e.g. wrist images, you can comment it out here and replace it with zeros like we do for the
++        # right wrist image below.
++        base_image = _parse_image(data["observation/images/front"])
++        wrist_left_image = _parse_image(data["observation/images/wrist_left"])
++        wrist_right_image = _parse_image(data["observation/images/wrist_right"])
++
++        # Create inputs dict. Do not change the keys in the dict below.
++        inputs = {
++            "state": data["observation/state"],
++            "image": {
++                "base_0_rgb": base_image,
++                "left_wrist_0_rgb": wrist_left_image,
++                "right_wrist_0_rgb": wrist_right_image,
++                # Pad any non-existent images with zero-arrays of the appropriate shape.
++            },
++            "image_mask": {
++                "base_0_rgb": np.True_,
++                "left_wrist_0_rgb": np.True_,
++                "right_wrist_0_rgb": np.True_ # if self.model_type == _model.ModelType.PI0_FAST else np.False_,
++                # We only mask padding images for pi0 model, not pi0-FAST. Do not change this for your own dataset.
++            },
++        }
++
++        # Pad actions to the model action dimension. Keep this for your own dataset.
++        # Actions are only available during training.
++        if "actions" in data:
++            inputs["actions"] = data["actions"]
++
++        # Pass the prompt (aka language instruction) to the model.
++        # Keep this for your own dataset (but modify the key if the instruction is not
++        # stored in "prompt"; the output dict always needs to have the key "prompt").
++        if "prompt" in data:
++            inputs["prompt"] = data["prompt"]
++
++        return inputs
++
++
++@dataclasses.dataclass(frozen=True)
++class DropIdleArmActions(transforms.DataTransformFn):
++    """Drops the idle arm's action block (9 delta joint dims + 1 absolute gripper dim, at
++    the front of the 23-dim rby1 action vector) before it reaches Normalize/the model.
++
++    These dims are near-constant (the idle arm barely moves), so their normalization std
++    is tiny; z-scoring divides sensor noise on those channels by that tiny std, blowing it
++    up to unit variance and injecting irreducible noise into the flow-matching loss. Since
++    the arm isn't actually controlled in this dataset, we just don't train on it.
++
++    Must run *after* DeltaActions, so the delta is computed against the full, correctly
++    aligned state.
++    """
++
++    num_idle_dims: int = 10
++
++    def __call__(self, data: dict) -> dict:
++        if "actions" not in data:
++            return data
++        data["actions"] = data["actions"][..., self.num_idle_dims :]
++        return data
++
++
++@dataclasses.dataclass(frozen=True)
++class RestoreIdleArmActions(transforms.DataTransformFn):
++    """Reinserts the idle arm's action block into the model's reduced-dim output, so the
++    policy still emits a full 23-dim rby1 action at deployment.
++
++    The 9 idle-arm joints get 0 (a no-op delta -- AbsoluteActions adds the current state to
++    it right after, so the arm is commanded to stay exactly where it is). The idle gripper
++    gets the live observed state value (it's absolute, not delta, so AbsoluteActions passes
++    it through unchanged) so it holds wherever it actually is, rather than snapping to a
++    fixed dataset average.
++
++    Must run after Unnormalize (so `state` is back in raw physical units) and before
++    AbsoluteActions (which expects the full 23-dim block layout).
++    """
++
++    num_active_dims: int = 13
++    num_idle_arm: int = 9
++    idle_gripper_index: int = 9
++
++    def __call__(self, data: dict) -> dict:
++        if "actions" not in data:
++            return data
++        actions, state = data["actions"], data["state"]
++        active = actions[..., : self.num_active_dims]
++        idle_arm = np.zeros((*active.shape[:-1], self.num_idle_arm), dtype=active.dtype)
++        idle_gripper = np.broadcast_to(
++            state[..., self.idle_gripper_index : self.idle_gripper_index + 1],
++            (*active.shape[:-1], 1),
++        ).astype(active.dtype)
++        data["actions"] = np.concatenate([idle_arm, idle_gripper, active], axis=-1)
++        return data
++
++
++@dataclasses.dataclass(frozen=True)
++class SimVLAOutputs(transforms.DataTransformFn):
++    """
++    This class is used to convert outputs from the model back the the dataset specific format. It is
++    used for inference only.
++
++    For your own dataset, you can copy this class and modify the action dimension based on the comments below.
++    """
++
++    def __call__(self, data: dict) -> dict:
++        # Only return the first N actions -- since we padded actions above to fit the model action
++        # dimension, we need to now parse out the correct number of actions in the return dict.
++        # For Libero, we only return the first 7 actions (since the rest is padding).
++        # For your own dataset, replace `7` with the action dimension of your dataset.
++        return {"actions": np.asarray(data["actions"][:, :23])}

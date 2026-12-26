@@ -1,0 +1,33 @@
+# 로컬 경로 설정
+paths.env
+# 생성물: 시연, 데이터셋, 체크포인트, 프레임 캐시, 평가
+episodes*/
+**/episodes_*/
+lerobot/
+checkpoints/
+**/checkpoints/
+frame_cache*/
+eval/
+act_eval/
+dryrun/
+claims/
+videos/
+logs/
+*.log
+*.out
+*.mp4
+*.npz
+*.npy
+!assets/**
+4_policy_training/pi05/assets/DATA032_READY
+4_policy_training/pi05/assets/keep_trim.npy
+4_policy_training/pi05/assets/yam_booth1000/
+3_data_generation/yam_ultra_linear_cluster.yml
+# 실험실 내부 보정 파일 (커밋 금지)
+nuc_config.yaml
+# 파이썬
+__pycache__/
+*.pyc
+*.bak_*
+*.tar
+.venv/

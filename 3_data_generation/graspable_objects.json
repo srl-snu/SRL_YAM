@@ -1,0 +1,22 @@
+[
+ {
+  "name": "fb_chair__leg1",
+  "set": "furniturebench",
+  "object": "furniturebench_chair",
+  "part": "leg1",
+  "mass": 0.0407,
+  "extents": [
+   0.03,
+   0.03,
+   0.085
+  ],
+  "rests": [
+   {
+    "rest": 1,
+    "width": 0.03,
+    "height": 0.03,
+    "tip_deg": 45.0
+   }
+  ]
+ }
+]

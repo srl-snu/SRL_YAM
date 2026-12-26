@@ -1,0 +1,273 @@
+#usda 1.0
+(
+    defaultPrim = "YAM_SNU_booth"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "YAM_SNU_booth"
+{
+    def "booth" (
+        prepend references = @./YAM_SNU_current.usd@
+    )
+    {
+        over "table"
+        {
+            over "Cube" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/TableWood>
+            }
+        }
+
+        over "profiles"
+        {
+            over "profile_01" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_02" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_03" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_04" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_05" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_06" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_07" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_08" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_09" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_10" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_11" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+
+            over "profile_12" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </YAM_SNU_booth/Looks/Aluminum_Profile>
+            }
+        }
+
+        over "Environment"
+        {
+            over "defaultLight"
+            {
+                float inputs:intensity = 0
+            }
+        }
+    }
+
+    def "Looks"
+    {
+        def Material "WhiteBoard"
+        {
+            token outputs:mdl:displacement.connect = </YAM_SNU_booth/Looks/WhiteBoard/Shader.outputs:out>
+            token outputs:mdl:surface.connect = </YAM_SNU_booth/Looks/WhiteBoard/Shader.outputs:out>
+            token outputs:mdl:volume.connect = </YAM_SNU_booth/Looks/WhiteBoard/Shader.outputs:out>
+            token outputs:surface.connect = </YAM_SNU_booth/Looks/WhiteBoard/PreviewSurface.outputs:surface>
+
+            def Shader "PreviewSurface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.78, 0.78, 0.78)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.7
+                token outputs:surface
+            }
+
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:mdl:sourceAsset = @OmniPBR.mdl@
+                uniform token info:mdl:sourceAsset:subIdentifier = "OmniPBR"
+                color3f inputs:diffuse_color_constant = (0.78, 0.78, 0.78)
+                float inputs:metallic_constant = 0
+                float inputs:reflection_roughness_constant = 0.7
+                token outputs:out
+            }
+        }
+
+        def Material "TableWood"
+        {
+            token outputs:mdl:displacement.connect = </YAM_SNU_booth/Looks/TableWood/Shader.outputs:out>
+            token outputs:mdl:surface.connect = </YAM_SNU_booth/Looks/TableWood/Shader.outputs:out>
+            token outputs:mdl:volume.connect = </YAM_SNU_booth/Looks/TableWood/Shader.outputs:out>
+            token outputs:surface.connect = </YAM_SNU_booth/Looks/TableWood/PreviewSurface.outputs:surface>
+
+            def Shader "PreviewSurface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.95, 0.66, 0.52)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.55
+                token outputs:surface
+            }
+
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:mdl:sourceAsset = @OmniPBR.mdl@
+                uniform token info:mdl:sourceAsset:subIdentifier = "OmniPBR"
+                color3f inputs:diffuse_color_constant = (0.95, 0.66, 0.52)
+                float inputs:metallic_constant = 0
+                float inputs:reflection_roughness_constant = 0.55
+                token outputs:out
+            }
+        }
+
+        def Material "Aluminum_Profile"
+        {
+            token outputs:mdl:displacement.connect = </YAM_SNU_booth/Looks/Aluminum_Profile/Shader.outputs:out>
+            token outputs:mdl:surface.connect = </YAM_SNU_booth/Looks/Aluminum_Profile/Shader.outputs:out>
+            token outputs:mdl:volume.connect = </YAM_SNU_booth/Looks/Aluminum_Profile/Shader.outputs:out>
+            token outputs:surface.connect = </YAM_SNU_booth/Looks/Aluminum_Profile/PreviewSurface.outputs:surface>
+
+            def Shader "PreviewSurface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.95, 0.95, 0.96)
+                float inputs:metallic = 0.6
+                float inputs:roughness = 0.3
+                token outputs:surface
+            }
+
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:mdl:sourceAsset = @OmniPBR.mdl@
+                uniform token info:mdl:sourceAsset:subIdentifier = "OmniPBR"
+                color3f inputs:diffuse_color_constant = (0.95, 0.95, 0.96)
+                float inputs:metallic_constant = 0.6
+                float inputs:reflection_roughness_constant = 0.3
+                token outputs:out
+            }
+        }
+    }
+
+    def "boards"
+    {
+        def Cube "left" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            rel material:binding = </YAM_SNU_booth/Looks/WhiteBoard>
+            double size = 1
+            float3 xformOp:scale = (0.006, 0.8, 1.08)
+            double3 xformOp:translate = (0.803, 0, 1.24)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "right" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            rel material:binding = </YAM_SNU_booth/Looks/WhiteBoard>
+            double size = 1
+            float3 xformOp:scale = (0.006, 0.8, 1.08)
+            double3 xformOp:translate = (-0.803, 0, 1.24)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "back" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            rel material:binding = </YAM_SNU_booth/Looks/WhiteBoard>
+            double size = 1
+            float3 xformOp:scale = (1.612, 0.006, 1.08)
+            double3 xformOp:translate = (0, -0.403, 1.24)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def "lights"
+    {
+        def RectLight "ceiling"
+        {
+            color3f inputs:color = (1, 1, 1)
+            float inputs:height = 0.6
+            float inputs:intensity = 4000
+            float inputs:width = 1
+            float xformOp:rotateX = -30
+            double3 xformOp:translate = (0, 0.45, 2)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+        }
+
+        def DomeLight "dome"
+        {
+            color3f inputs:color = (1, 1, 1)
+            float inputs:intensity = 400
+        }
+    }
+
+    def Camera "agentview_camera"
+    {
+        float2 clippingRange = (0.01, 10)
+        float focalLength = 4.0319166
+        float horizontalAperture = 6.4
+        float verticalAperture = 4.8
+        matrix4d xformOp:transform = ( (-0.9999869398094416, -0.002126426308949576, -0.00464742097298877, 0), (-0.0006419059822777302, -0.8498772921726565, 0.5269802427093282, 0), (-0.005070322204503858, 0.5269763434542627, 0.8498648276475012, 0), (-0.02628732051137993, 0.3998118490392738, 1.7, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}
+

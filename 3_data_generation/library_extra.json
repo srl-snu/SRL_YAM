@@ -1,0 +1,61 @@
+{
+ "parts": [
+  {
+   "name": "fb_chair__leg1",
+   "object": "furniturebench_chair",
+   "part": "leg1",
+   "extents": [
+    0.03,
+    0.030001000000000003,
+    0.08499999999999999
+   ],
+   "mass": 0.06,
+   "com": [
+    -1.7064263120519006e-05,
+    -6.251474072401667e-05,
+    0.0072097929825083425
+   ],
+   "bounds": [
+    [
+     -0.015,
+     -0.015000500000000002,
+     -0.0285
+    ],
+    [
+     0.015,
+     0.015000500000000002,
+     0.056499999999999995
+    ]
+   ],
+   "radius": 0.04750015789710598,
+   "pieces": 2,
+   "rests": [
+    {
+     "quat_xyzw": [
+      0,
+      0,
+      0,
+      1
+     ],
+     "height": 0.0285,
+     "top": 0.08499999999999999,
+     "tip_deg": 22.78497927610925,
+     "area_cm2": 9.0
+    },
+    {
+     "quat_xyzw": [
+      0.7071067811865475,
+      0,
+      0,
+      0.7071067811865476
+     ],
+     "height": 0.015,
+     "top": 0.03,
+     "tip_deg": 45.0,
+     "area_cm2": 17.1
+    }
+   ],
+   "source": "clvrai/furniture-bench furniture_bench/assets/furniture/mesh/chair/chair_leg1.obj (apriltag texture dropped, coloured black)"
+  }
+ ]
+}

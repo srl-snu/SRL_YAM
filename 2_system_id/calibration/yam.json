@@ -1,0 +1,155 @@
+{
+ "_comment": "YAM Ultra bimanual (linear_4310 grippers) in the YAM_SNU booth, absolute joint control. Dataset: hitl/finetuning LeRobot v3 (30 fps). action[14] = [left j1-6, left grip(0..1), right j1-6, right grip]; observation.state[42] = per arm 7 pos + 7 vel + 7 eff (left then right).",
+ "arms": 2,
+ "mobile": false,
+ "layouts": {
+  "joint": {
+   "input": {
+    "joints": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     13
+    ]
+   },
+   "output": [
+    "joints"
+   ]
+  }
+ },
+ "qpos_init": {
+  "source": "observation.state",
+  "joints": {
+   "left_joint1": 0,
+   "left_joint2": 1,
+   "left_joint3": 2,
+   "left_joint4": 3,
+   "left_joint5": 4,
+   "left_joint6": 5,
+   "right_joint1": 21,
+   "right_joint2": 22,
+   "right_joint3": 23,
+   "right_joint4": 24,
+   "right_joint5": 25,
+   "right_joint6": 26
+  },
+  "grippers": {
+   "left_joint7": {
+    "col": 6,
+    "offset": 0.0,
+    "scale": -1.0,
+    "range": 0.0475
+   },
+   "left_joint8": {
+    "col": 6,
+    "offset": 0.0,
+    "scale": -1.0,
+    "range": 0.0475
+   },
+   "right_joint7": {
+    "col": 27,
+    "offset": 0.0,
+    "scale": -1.0,
+    "range": 0.0475
+   },
+   "right_joint8": {
+    "col": 27,
+    "offset": 0.0,
+    "scale": -1.0,
+    "range": 0.0475
+   }
+  }
+ },
+ "joint_inertia_kgm2": {
+  "left_joint1": 0.078516,
+  "left_joint2": 0.09888,
+  "left_joint3": 0.236867,
+  "left_joint4": 0.023204,
+  "left_joint5": 0.005681,
+  "left_joint6": 0.00048,
+  "right_joint1": 0.078516,
+  "right_joint2": 0.09888,
+  "right_joint3": 0.236867,
+  "right_joint4": 0.023204,
+  "right_joint5": 0.005681,
+  "right_joint6": 0.00048
+ },
+ "joint_limits_rad": {
+  "left_joint1": [
+   -2.61799,
+   3.14159
+  ],
+  "left_joint2": [
+   0,
+   3.66519
+  ],
+  "left_joint3": [
+   0,
+   3.14159
+  ],
+  "left_joint4": [
+   -1.69297,
+   1.5708
+  ],
+  "left_joint5": [
+   -1.5708,
+   1.5708
+  ],
+  "left_joint6": [
+   -2.0944,
+   2.0944
+  ],
+  "left_joint7": [
+   0,
+   0.0475
+  ],
+  "left_joint8": [
+   0,
+   0.0475
+  ],
+  "right_joint1": [
+   -2.61799,
+   3.14159
+  ],
+  "right_joint2": [
+   0,
+   3.66519
+  ],
+  "right_joint3": [
+   0,
+   3.14159
+  ],
+  "right_joint4": [
+   -1.69297,
+   1.5708
+  ],
+  "right_joint5": [
+   -1.5708,
+   1.5708
+  ],
+  "right_joint6": [
+   -2.0944,
+   2.0944
+  ],
+  "right_joint7": [
+   0,
+   0.0475
+  ],
+  "right_joint8": [
+   0,
+   0.0475
+  ]
+ }
+}

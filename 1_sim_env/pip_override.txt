@@ -1,0 +1,5 @@
+evdev ; sys_platform == 'never'
+torch ; sys_platform == 'never'
+torchvision ; sys_platform == 'never'
+torchcodec ; sys_platform == 'never'
+numpy==1.26.0
