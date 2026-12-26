@@ -12,7 +12,7 @@ Third-party material included or referenced
   modifications of openpi files and stay under Apache-2.0.
 * LeRobot (Hugging Face, Apache-2.0) — not vendored; 4_policy_training/act/delta_patch.py patches its ACT policy at runtime.
 * FurnitureBench (clvrai/furniture-bench; MIT per upstream repo — verify) — chair leg mesh (assets/objects/), AprilTag texture removed, recoloured.
-* i2rt (i2rt-robotics/i2rt, MIT) and the lab fork i2rt_SRL — YAM arm/gripper/camera meshes in assets/isaaclab_assets/data/Robots/YAM
+* i2rt (i2rt-robotics/i2rt, MIT) and the lab fork i2rt_SRL (https://github.com/jellyho/i2rt_SRL) — YAM arm/gripper/camera meshes in assets/isaaclab_assets/data/Robots/YAM
   are derived from i2rt; 5_sim_to_real/ runs on top of i2rt_SRL (not vendored).
 * SimVLA (Baik & Lee, ICLR 2027) — system-ID procedure (2_system_id/systemid.py, real2sim_mdp/) and the data-generation /
   domain-randomization recipe follow SimVLA. Please cite it (see README.md).

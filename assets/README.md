@@ -1,4 +1,4 @@
-# assets
+# Assets
 
 | Path | What | Used by |
 |---|---|---|
@@ -17,5 +17,5 @@ spawns the booth and robot into the frame of the pick pipeline (`p_gen = Rz(180)
 
 The booth robot USD has its bases at y=0.34; `booth.py` shifts the robot root by `YAM_MOUNT_Y - 0.34`. Only these chair-leg
 assets are included; the larger object library used during development is not.
-Meshes of the arm/gripper/cameras derive from i2rt (github.com/i2rt-robotics/i2rt); the chair leg from FurnitureBench
-(github.com/clvrai/furniture-bench, AprilTag texture dropped, coloured black).
+Meshes of the arm/gripper/cameras derive from i2rt (https://github.com/i2rt-robotics/i2rt); the chair leg from FurnitureBench
+(https://github.com/clvrai/furniture-bench, AprilTag texture dropped, coloured black).
