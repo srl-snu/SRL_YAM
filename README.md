@@ -2,19 +2,32 @@
 
 Isaac Sim replica of the SNU SRL YAM booth: generate demos in sim, train pi0.5 / ACT (or RL), deploy on the real robot via [i2rt_SRL](https://github.com/jellyho/i2rt_SRL).
 
-## Demos
-| Sim demos (`booth032`, domain randomization) | System ID: real vs sim replay | Real robot (pi0.5, half speed, shown 2x) |
-|---|---|---|
-| ![sim](docs/media/sim_demos_booth032.gif) | ![sysid](docs/media/system_id_real_vs_sim.gif) | ![real](docs/media/real_rollout_pi05.gif) |
+## Pipeline
 
-## Steps
-| Step | Folder | Entry | Output |
-|---|---|---|---|
-| 1 Sim env | [`1_sim_env/`](1_sim_env/README.md), [`assets/`](assets/README.md) | `build_sandbox.sh`, `setup_node.sh` | Isaac Sim 4.5 + Isaac Lab sandbox |
-| 2 System ID | [`2_system_id/`](2_system_id/README.md) | `sysid.sbatch`, `post.sbatch` | `out/gains_final.json` (included) |
-| 3 Data gen | [`3_data_generation/`](3_data_generation/README.md) | `cluster/gen032.sbatch` | `$WORK/pickgen/episodes_booth032/` |
-| 4 Train + sim eval | [`4_policy_training/`](4_policy_training/README.md) | `pi05/build032.sbatch`, `pi05/train_trim.sbatch`, `act/act_train.sbatch` | checkpoints, eval videos |
-| 5 Sim-to-real | [`5_sim_to_real/`](5_sim_to_real/README.md) | `run_server.sh`, `run_dryrun.sh`, `run_deploy.sh` | real rollouts |
+### 1. Sim environment — [`1_sim_env/`](1_sim_env/README.md), [`assets/`](assets/README.md)
+Isaac Sim replica of the booth: steel profiles, two YAM arms 51 cm apart, first joint 4 cm from the profile edge (`YAM_MOUNT_Y=0.32`), D455 top + 2x D405 wrist cameras.
+
+<img src="docs/media/sim_booth_scene.jpg" width="480">
+
+### 2. System ID — [`2_system_id/`](2_system_id/README.md)
+Replay real joint commands in 1,024 parallel envs and keep the PD gains that best track the real robot (follows SimVLA).
+
+<img src="docs/media/system_id_real_vs_sim.gif" width="640">
+
+### 3. Data generation — [`3_data_generation/`](3_data_generation/README.md)
+cuRobo grasp planning + domain randomization (lighting, colors, camera pose/intrinsics, mass, friction, action delay). 1,344 scenes -> 1,280 successes -> 1,000 demos (500 left / 500 right).
+
+<img src="docs/media/sim_demos_booth032.gif" width="640">
+
+### 4. Policy training + sim eval — [`4_policy_training/`](4_policy_training/README.md)
+pi0.5 (openpi) or ACT (LeRobot) on the LeRobot dataset; closed-loop eval in the same sim (released pi0.5 checkpoint + RTC: 16/16 sim eval episodes).
+
+<img src="docs/media/sim_eval_pi05.gif" width="640">
+
+### 5. Sim-to-real — [`5_sim_to_real/`](5_sim_to_real/README.md)
+Policy server -> dry run (no robot commands, predicted path drawn on the camera image) -> deploy via [i2rt_SRL](https://github.com/jellyho/i2rt_SRL). First real rollout grasped and lifted the leg (half speed, shown 2x).
+
+<img src="docs/media/real_rollout_pi05.gif" width="480">
 
 Guides: [VLA / imitation](docs/guide_vla.md) | [RL](docs/guide_rl.md)
 
