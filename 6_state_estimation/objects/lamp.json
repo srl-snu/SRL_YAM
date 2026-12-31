@@ -1,0 +1,9 @@
+{
+ "folder": "lamp",
+ "scale": 1.0,
+ "parts": {
+  "hood": "lamp_hood.obj",
+  "bulb": "lamp_bulb.obj",
+  "base": "lamp_base.obj"
+ }
+}

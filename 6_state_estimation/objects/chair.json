@@ -1,0 +1,11 @@
+{
+ "note": "example of another object, not tried with the real chair yet",
+ "folder": "chair",
+ "scale": 1.0,
+ "parts": {
+  "back": "chair_back.obj",
+  "leg1": "chair_leg1.obj",
+  "leg2": "chair_leg2.obj",
+  "seat": "chair_seat.obj"
+ }
+}

@@ -25,6 +25,9 @@ logs/
 3_data_generation/yam_ultra_linear_cluster.yml
 # lab-internal calibration files (never commit)
 nuc_config.yaml
+setup.json
+handeye_*.json
+*.raw3
 # python
 __pycache__/
 *.pyc

@@ -32,7 +32,7 @@ Policy server -> dry run (no robot commands, predicted path drawn on the camera 
 <img src="docs/media/real_rollout_pi05.gif" width="480">
 
 ### 6. State estimation — [`6_state_estimation/`](6_state_estimation/README.md)
-Live object poses from the top + 2 wrist cameras during teleop, for state-based policies: [FoundationPose](https://github.com/NVlabs/FoundationPose) to initialize, then multi-camera tracking at 30 Hz. Left: top camera only, right: 3 cameras live (shown 8x). Results and limits only; code not included yet.
+Live object poses from the top + 2 wrist cameras during teleop, for state-based policies: [FoundationPose](https://github.com/NVlabs/FoundationPose) to initialize, then multi-camera tracking at 30 Hz. Left: top camera only, right: 3 cameras live (shown 8x). Code: calibration, tracker, live viewer and recorder.
 
 <img src="docs/media/state_estimation_lamp_live.gif" width="640">
 
@@ -45,7 +45,8 @@ Guides: [VLA / imitation](docs/guide_vla.md) | [RL](docs/guide_rl.md)
 | cuRobo, built from source | 3 |
 | LeRobot 0.4.2 | 2, 4 |
 | openpi `3e0325a` + `4_policy_training/pi05/openpi_patches/` | 4, 5 |
-| [i2rt_SRL](https://github.com/jellyho/i2rt_SRL), 2 YAM arms, NUC, D455 + 2x D405 | 5 |
+| [i2rt_SRL](https://github.com/jellyho/i2rt_SRL), 2 YAM arms, NUC, D455 + 2x D405 | 5, 6 |
+| [FoundationPose](https://github.com/NVlabs/FoundationPose), FurnitureBench meshes, printed ChArUco board | 6 |
 
 All paths: copy [`paths.env.example`](paths.env.example) to `paths.env`. `*.sbatch` files are Slurm examples; add your partition.
 

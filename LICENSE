@@ -14,6 +14,15 @@ Third-party material included or referenced
 * FurnitureBench (clvrai/furniture-bench; MIT per upstream repo — verify) — chair leg mesh (assets/objects/), AprilTag texture removed, recoloured.
 * i2rt (i2rt-robotics/i2rt, MIT) and the lab fork i2rt_SRL (https://github.com/jellyho/i2rt_SRL) — YAM arm/gripper/camera meshes in assets/isaaclab_assets/data/Robots/YAM
   are derived from i2rt; 5_sim_to_real/ runs on top of i2rt_SRL (not vendored).
+* FoundationPose (NVIDIA, NVIDIA Source Code License, non-commercial: research or evaluation only) — NOT vendored;
+  6_state_estimation/start.py calls it, unmodified, for the first poses.
+* nvdiffrast (NVIDIA, Nvidia Source Code License (1-Way Commercial), non-commercial: research or evaluation only) — not vendored;
+  6_state_estimation/tracker.py draws with it.
+* PyTorch3D (Meta, BSD-3-Clause) — not vendored; needed by FoundationPose only.
+* PyTorch (BSD-3-Clause), Open3D (MIT), trimesh (MIT), SciPy (BSD-3-Clause), opencv-python (Apache-2.0), librealsense / pyrealsense2
+  (Intel, Apache-2.0), portal (Danijar Hafner, MIT) — python packages used by 6_state_estimation/; not vendored.
+* FurnitureBench lamp and chair meshes — not included for 6_state_estimation/; get them from the upstream repo.
+* i2rt_SRL — 6_state_estimation/calibrate/export_robot.py reads the arm model and camera mount from your checkout; no copy here.
 * SimVLA (Baik & Lee, ICLR 2027) — system-ID procedure (2_system_id/systemid.py, real2sim_mdp/) and the data-generation /
   domain-randomization recipe follow SimVLA. Please cite it (see README.md).
 Check each upstream license before any redistribution.

@@ -1,0 +1,32 @@
+{
+ "note": "EXAMPLE WITH MADE-UP VALUES. Copy to $SE_WORK/setup.json. Lengths in metres, 4x4 poses row by row.",
+
+ "cameras": {
+  "note": "written by calibrate/read_cameras.py",
+  "fps": 30,
+  "cams": [
+   {"name": "top", "serial": "000000000001", "W": 1280, "H": 720, "K": [640, 0, 640, 0, 640, 360, 0, 0, 1], "coeffs": [0, 0, 0, 0, 0], "scale": 0.001},
+   {"name": "w0", "serial": "000000000002", "W": 640, "H": 360, "K": [320, 0, 320, 0, 320, 180, 0, 0, 1], "coeffs": [0, 0, 0, 0, 0], "scale": 0.0001},
+   {"name": "w1", "serial": "000000000003", "W": 640, "H": 360, "K": [320, 0, 320, 0, 320, 180, 0, 0, 1], "coeffs": [0, 0, 0, 0, 0], "scale": 0.0001}
+  ]
+ },
+
+ "board_start": {
+  "note": "rough place of the board for the calibration, by ruler (2-3 cm is enough). Board frame: origin at the top left corner of the print, x along the 14 squares, y down along the 9 squares, z into the table",
+  "top_T_board": [[1, 0, 0, -0.14], [0, 1, 0, 0.1], [0, 0, 1, 0.9], [0, 0, 0, 1]],
+  "left_base_T_board": [[0, -1, 0, 0.5], [-1, 0, 0, -0.1], [0, 0, -1, 0], [0, 0, 0, 1]],
+  "right_base_T_board": [[0, -1, 0, 0.5], [-1, 0, 0, 0.4], [0, 0, -1, 0], [0, 0, 0, 1]]
+ },
+
+ "handeye": "calibration/sessions/SESSION/handeye_DATE.json",
+
+ "depth_over_true": {
+  "note": "depth reading / true distance of each camera; 1.0 = trust the camera. Check it on the flat board, 1-2 % off is common",
+  "top": 1.0, "w0": 1.0, "w1": 1.0
+ },
+
+ "wrist_table_height_mm": {
+  "note": "start-up check: table height seen by each wrist camera with both arms at rest, right after the calibration (live.py prints it)",
+  "w0": 0.0, "w1": 0.0
+ }
+}
